@@ -1,0 +1,5 @@
+# linux: the system as it is.
+#
+# No statement changes anything, so sg-ns makes no namespace at all: a Linux
+# program started in this view keeps everything it has today, the programs
+# that change user (sudo, pkexec, su) included.

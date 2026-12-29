@@ -1,0 +1,43 @@
+.\" SPDX-License-Identifier: GPL-2.0-or-later
+.TH SG-9PFS 1 "December 2026" "sg-ns" "Stained Glass OS"
+.SH NAME
+sg-9pfs \- a 9P2000 file server's tree as a FUSE file system
+.SH SYNOPSIS
+.B sg-9pfs
+.BI /dev/fd/ N
+.I socket
+.RI [ options ]
+.SH DESCRIPTION
+.B sg-9pfs
+connects to the 9P2000 file server on the Unix socket
+.I socket
+and serves its tree on the FUSE descriptor
+.IR N ,
+which must already be mounted. It is started by
+.BR sg-ns (1)
+for the recipe statement
+.BR "mount 9p" ,
+which opens and mounts the descriptor without privilege; it is not meant to
+be run by hand. It ends when the file system is unmounted (the view's last
+program has gone) or the server goes away.
+.PP
+The dialect is plain 9P2000. What it cannot express is refused: symbolic and
+hard links, device nodes, extended attributes, locks, and renaming into
+another directory. All files appear as owned by the mounting user; the
+server decides who may do what. A read the server answers late blocks no
+other request, and an interrupted request is flushed at the server.
+.SH OPTIONS
+A comma-separated list:
+.TP
+.BI aname= NAME
+The tree to attach to (default: empty).
+.TP
+.BI uname= NAME
+The user name sent in the attach (default: $USER).
+.TP
+.B cache
+Let the kernel cache names and attributes for a second and keep file
+contents in the page cache. Without it every access asks the server, which
+is what a server of live, synthetic files needs.
+.SH SEE ALSO
+.BR sg-ns (1)

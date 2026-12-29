@@ -1,0 +1,13 @@
+#!/bin/sh
+# Adds the experimental suite's apt source, if the archive key it is signed with is there (the path the stable
+# source names). Run by sg-views-channel's postinst, by its trigger on the key file, and by sg-views's postinst:
+# a key that arrives after the channel package was configured still gets the source in place. The pin is the
+# channel's postinst's and is there before this runs.
+set -e
+[ -e /etc/apt/preferences.d/sg-views-channel ] || exit 0
+if [ -e /usr/share/keyrings/stained-glass-archive-keyring.gpg ]; then
+    mkdir -p /etc/apt/sources.list.d
+    cp /usr/share/sg-views-channel/stained-glass-views.sources /etc/apt/sources.list.d/stained-glass-views.sources
+else
+    echo "sg-views-channel: /usr/share/keyrings/stained-glass-archive-keyring.gpg is not there: the source is not added (it will be when the key is)" >&2
+fi

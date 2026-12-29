@@ -1,0 +1,3 @@
+# Per-process views are ON for this machine while this file exists
+# (package sg-views; sg-ns DESIGN.md section 7). Remove the package to
+# switch them off: nothing else needs to change.

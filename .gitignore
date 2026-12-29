@@ -1,0 +1,14 @@
+sg-ns
+*.o
+tests/fusehello
+debian/sg-ns/
+debian/.debhelper/
+debian/files
+debian/*.substvars
+debian/*.log
+debian/debhelper-build-stamp
+sg-9pfs
+tests/p9serve
+sg-clipd
+debian/sg-views/
+debian/sg-views-channel/

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Put in place here and taken away in prerm: as files of the package under
+# /etc they would stay when the package is removed, and the source with them.
+# Also after a removal that was started and then given up. The pin first: the
+# source is never there without what holds its suite back.
+set -e
+case "$1" in
+configure|abort-remove|abort-deconfigure)
+    mkdir -p /etc/apt/sources.list.d /etc/apt/preferences.d
+    cp /usr/share/sg-views-channel/apt-pin /etc/apt/preferences.d/sg-views-channel
+    # the source itself only where the key it is signed with is (also when the key comes later: the trigger)
+    /usr/share/sg-views-channel/add-source
+    ;;
+triggered)
+    /usr/share/sg-views-channel/add-source
+    ;;
+esac
+#DEBHELPER#

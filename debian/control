@@ -1,0 +1,52 @@
+Source: sg-ns
+Section: admin
+Priority: optional
+Maintainer: Stained Glass OS <ke7oxh@gmail.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+
+Package: sg-ns
+Architecture: linux-any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Description: start a program in a personality's view of the system
+ sg-ns builds a view of the system from a plain-text recipe (bind this
+ directory onto that one, join two directories into one, mount a file
+ server, hide a path, set the environment) and starts a program in it. The
+ view is a mount namespace of the program's own, made as an ordinary user:
+ nothing is installed setuid and no kernel change is needed.
+ .
+ Recipes describe the personalities of Stained Glass OS (linux, windows;
+ other packages bring theirs). A small server run in the session lets a program in one view
+ start a program in another. sg-9pfs mounts a 9P2000 file server's tree
+ through FUSE.
+ .
+ Experimental.
+
+Package: sg-views
+Architecture: all
+Depends: sg-views-channel (>= ${source:Version}), sg-ns (>= ${source:Version}), wine-sg-views, sg-session-views, ${misc:Depends}
+Description: switch per-process views on (experimental)
+ Switches views on for a machine: the session starts sg-ns's server at
+ sign-in and Windows programs run in the "windows" view. While it is
+ installed, wine-sg and sg-session come from the experimental suite
+ (trixie-views) only, whatever the stable suite has: it depends on names
+ only the experimental builds provide, and it pins those packages to that
+ suite. Removing it switches views off and takes the pin away; the machine
+ keeps the experimental wine-sg and sg-session it has (views off) until
+ the stable suite has passed their versions, and follows stable from then.
+ .
+ Experimental. Not for machines that follow the stable suite only.
+
+Package: sg-views-channel
+Architecture: all
+Depends: ${misc:Depends}
+Description: the experimental package channel for per-process views
+ Adds the apt source of the experimental suite (trixie-views, signed with
+ the same key as the stable suite) and holds everything in it back: with
+ this package alone nothing on the machine changes, at any upgrade. Views
+ are switched on by installing sg-views from that suite:
+ .
+  apt install -t trixie-views sg-views
+ .
+ Removing this package removes the source again.

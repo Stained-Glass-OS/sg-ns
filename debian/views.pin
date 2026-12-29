@@ -1,0 +1,6 @@
+Explanation: sg-views (per-process views, experimental): while that package is
+Explanation: installed these come from the experimental suite only, whatever the
+Explanation: stable suite has. The file goes with the package.
+Package: wine-sg sg-session sg-ns sg-views sg-views-channel sg-darling*
+Pin: release n=trixie-views
+Pin-Priority: 1001

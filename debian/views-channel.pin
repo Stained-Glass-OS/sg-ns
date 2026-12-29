@@ -1,0 +1,15 @@
+Explanation: sg-views-channel: the experimental suite is reachable but nothing
+Explanation: comes from it by itself, whatever versions it holds: below the stable
+Explanation: suite's 500 and below an installed version's 100. A package is taken
+Explanation: from it only when asked for (apt install -t trixie-views sg-views), and
+Explanation: sg-views then pins the packages that belong to views (its own file).
+Package: *
+Pin: release n=trixie-views
+Pin-Priority: 90
+
+Explanation: sg-views-channel itself follows the suite it describes, so that a
+Explanation: corrected channel package reaches a machine that has it (and sg-views,
+Explanation: which depends on the channel of its own version, can be upgraded).
+Package: sg-views-channel
+Pin: release n=trixie-views
+Pin-Priority: 500

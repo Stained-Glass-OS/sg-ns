@@ -1,0 +1,15 @@
+# windows: what a program run by Wine sees.
+#
+# Today that is the whole system (Wine's own libraries, the X and Wayland
+# sockets, the devices and /tmp, where the prefix's server socket lives, must
+# all be the session's), in a namespace of its own, so that what is arranged
+# for Windows programs is arranged for them alone.
+#
+# Wine itself. Bound onto itself here; a session that must keep running an
+# older Wine while a newer one is installed binds the kept tree instead:
+#     sg-ns -e 'bind /path/to/kept/wine /opt/wine-sg' windows program
+bind -q /opt/wine-sg /opt/wine-sg
+
+# The session's file servers (DESIGN.md section 8), where there are any:
+# each is skipped when this session does not run it.
+mount -q 9p $XDG_RUNTIME_DIR/sg/srv/clipboard /run/sg/clipboard

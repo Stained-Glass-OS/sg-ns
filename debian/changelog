@@ -1,0 +1,307 @@
+sg-ns (0.1.0-29) trixie-views; urgency=medium
+
+  * Review 3: the look-over never waits for its looker beyond the limit
+    (it is told to end and left to be collected); a looker that ends
+    without a word has told nothing, and a mount is taken for dead only
+    on the time limit or the file system's own word; what is not a
+    regular file in a drop-in directory is passed over.
+  * README.md, LICENSE; debian/copyright complete.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Wed, 30 Dec 2026 07:00:00 -0700
+
+sg-ns (0.1.0-28) trixie-views; urgency=medium
+
+  * DESIGN.md section 10: other accounts (programs run as administrator,
+    SYSTEM's services) are refused in one place until the owner decides;
+    the design is accepted for programs of one user, limit stated.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Wed, 30 Dec 2026 03:00:00 -0700
+
+sg-ns (0.1.0-27) trixie-views; urgency=medium
+
+  * DESIGN.md: the server's descriptors; the candidate round as one
+    script and what its first run found. No change to the programs
+    (built: 0.1.0-26).
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Wed, 30 Dec 2026 00:30:00 -0700
+
+sg-ns (0.1.0-26) trixie-views; urgency=medium
+
+  * The server keeps nothing of its starter's but stderr: standard input
+    and output are /dev/null, every other inherited descriptor is closed.
+    (They went to every command and file server of the session, and a
+    pipe the starter read from never ended.)
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 23:45:00 -0700
+
+sg-ns (0.1.0-25) trixie-views; urgency=medium
+
+  * tests/9p-gate.sh: the row for answers longer than asked in cache mode
+    runs a bridge built with the compiler's address checker (a write past
+    the buffer shows no other way). Gates only.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 23:00:00 -0700
+
+sg-ns (0.1.0-24) trixie-views; urgency=medium
+
+  * Review round 2.
+  * -o also when the recipe cannot be read (a missing include, a drop-in
+    that cannot be read, no recipe): the command runs where the caller
+    is. The recipe is evaluated once, in the trial's child. (A, I)
+  * The look-over of a view's file servers: each is given 2 s to say what
+    it is, then is dead; one look per view at a time; 30 s at the longest;
+    a covered mount point is left alone. (B)
+  * A recipe, include or env file must be a regular file. (C)
+  * The peer check: a failing SO_PEERPIDFD is a refusal unless the kernel
+    has no such call. (E)
+  * The server's lock is closed in its children and never removed. (F)
+  * -u is handed to the server with a start; a descriptor that cannot be
+    kept is an error; a waiter is not left when the next builder cannot
+    be told; sg-9pfs: a close that met "busy" is done by the next free
+    worker. (I)
+  * sg-views-channel: the source is added when the archive key comes
+    later (a file trigger, and sg-views's postinst asks too).
+  * Gates: rows for each of the above; sg-9pfs in cache mode against
+    answers longer than asked (D); a peer that changes between the
+    server's two looks (a gate-only build of the server).
+  * DESIGN.md: sections 10 and 11, notifications and the look as files
+    (designs; nothing built).
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 22:00:00 -0700
+
+sg-ns (0.1.0-23) trixie-views; urgency=medium
+
+  * -o: the reason a view could not be had is kept in the stamp
+    ($XDG_RUNTIME_DIR/sg-ns/failed.VIEW), for whoever looks later.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 20:00:00 -0700
+
+sg-ns (0.1.0-22) trixie-views; urgency=medium
+
+  * DESIGN.md: the candidate round after review 1. No change to the
+    programs or packages (built: 0.1.0-21).
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 19:30:00 -0700
+
+sg-ns (0.1.0-21) trixie-views; urgency=medium
+
+  * An unmapped user is told by the id map, not by the overflow number:
+    the account nobody (65534) had no server (found by running wine-sg's
+    gates as real root, which drop to that account).
+  * DESIGN.md: Wine's side after review 1; the next-upload apt rows; the
+    archive key.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 18:00:00 -0700
+
+sg-ns (0.1.0-20) trixie-views; urgency=medium
+
+  * Review round 1, second part.
+  * Late and dead file-server mounts: the server looks a view over when a
+    start joins it (at most every 2 s) and at "sg-ns -r VIEW"; the
+    connection's child starts the missing servers and mounts them in the
+    view.
+  * sg-9pfs (12): one worker is always left to read the device (256
+    workers; a request beyond them is told "busy"); a directory has at
+    most 262144 entries; a name that does not fit fails the request; with
+    "cache" a short answer is read on, not taken for the end of the file.
+  * Packaging: the 1001 pin covers sg-views-channel, and the channel's
+    pin lets the channel package itself follow its suite (2); postinst
+    also on abort-remove and abort-deconfigure, the pin before the source
+    or the switch, no source without the archive key (11); sg-views's
+    description says what happens after removal.
+  * An empty variable is an error outside "env".
+  * Gates: the never-wider rows beside the same statement allowed; what
+    "bind -bc" leaves; the default recipe path; a 9P server that answers
+    short, with a wrong count, a wrong tag, a size below a header; more
+    held reads than workers; SKIP for rows whose precondition is missing.
+  * CI: the gates as an ordinary user with the package installed, where a
+    skipped row is a failure; then as root and as root in a namespace.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 13:00:00 -0700
+
+sg-ns (0.1.0-19) trixie-views; urgency=medium
+
+  * Review round 1, first part.
+  * -o: when the view cannot be had the command runs where the caller is
+    (SG_NS_FAILED), said once per session and view (stderr, system log).
+    A trial in a child for a direct entry; a "not started" reply from the
+    session server for a start handed over. (1)
+  * -u: a named view without mounts still joins the session's user
+    namespace. (5)
+  * The server refuses a peer unless its root can be looked at and has no
+    Flatpak mark; the peer is held by descriptor (SO_PEERPIDFD). (6)
+  * No silent fall-back to a user namespace of its own: said when a
+    socket is there and nobody answers, or the session's namespace cannot
+    be entered. (7)
+  * recv_fds: nothing is read from the control buffer when nothing was
+    received. (8)
+  * Drop-ins: names of letters, digits, _ and - only. (13)
+  * One server per socket by a lock file; stop signals are let in only
+    while the loop waits (ppoll). (15)
+  * A user not mapped in its user namespace: no server, no client. (16)
+  * More open descriptors than can be handed over, or a number above the
+    server's limit: the start is refused, saying so. (17)
+  * tests/fallback-gate.sh; a SKIP row kind: a gate with a skipped row
+    ends 77.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 11:00:00 -0700
+
+sg-ns (0.1.0-18) trixie-views; urgency=medium
+
+  * The session server only polls: each connection has a child that reads
+    the request (and, for a view, evaluates and builds it); the server
+    never reads a request and never receives a descriptor. A stalled
+    client delays nobody; a broken request leaves nothing behind; starts
+    of one new view at once share one build. Limits: 64 connections in the
+    making, 120 s each.
+  * The server refuses a peer in a Flatpak sandbox (/.flatpak-info at its
+    root) and a peer whose process it cannot see.
+  * Gates: stalled client beside a view and a start, 100 broken requests
+    (descriptor count, no child left), six simultaneous starts, the
+    sandbox rows.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 09:00:00 -0700
+
+sg-ns (0.1.0-17) trixie-views; urgency=medium
+
+  * DESIGN.md: enabling the channel (what travels with the source), as
+    tested; the exp2 candidate round.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 06:00:00 -0700
+
+sg-ns (0.1.0-16) trixie-views; urgency=medium
+
+  * New package sg-views-channel: the apt source of the experimental suite
+    and a pin that holds everything in it back (priority 90). sg-views
+    depends on it and keeps its own pin (1001) for the packages of views.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 05:00:00 -0700
+
+sg-ns (0.1.0-15) trixie-views; urgency=medium
+
+  * DESIGN.md: the apt gate of the suite rule, the first candidate image,
+    two logins of one user.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 03:50:00 -0700
+
+sg-ns (0.1.0-14) trixie-views; urgency=medium
+
+  * DESIGN.md: which suite a machine follows (sg-views: provided names and
+    the pin), the version form.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 02:40:00 -0700
+
+sg-ns (0.1.0-13) trixie-views; urgency=medium
+
+  * sg-views depends on wine-sg-views and sg-session-views (provided by the
+    experimental builds only) and pins wine-sg, sg-session, sg-ns to the
+    suite trixie-views at priority 1001. The switch and the pin are made
+    by its postinst and removed by its prerm, so "apt remove" really
+    switches off.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 02:30:00 -0700
+
+sg-ns (0.1.0-12) experimental; urgency=medium
+
+  * New package sg-views: the switch file /etc/sg-ns/views, depending on
+    the experimental wine-sg and sg-session that read it.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 01:30:00 -0700
+
+sg-ns (0.1.0-11) experimental; urgency=medium
+
+  * For recipes that build on a tmpfs of their own (the mac view): mkdir and
+    touch inside a tmpfs the recipe mounted; "ro /" and rw; env -f.
+  * NAME.d drop-ins in every directory of the search path. The mac
+    placeholder is gone: the package that implements a personality brings
+    its recipe.
+  * Gate row: a program makes its own namespaces inside a view.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 11:00:00 -0700
+
+sg-ns (0.1.0-10) experimental; urgency=medium
+
+  * A start handed to the session server takes along every inherited
+    descriptor above 2, at its number (a pipe a Windows program gave its
+    Linux child).
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 10:00:00 -0700
+
+sg-ns (0.1.0-9) experimental; urgency=medium
+
+  * DESIGN.md: session integration first cut, as proven in the VM.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 09:00:00 -0700
+
+sg-ns (0.1.0-8) experimental; urgency=medium
+
+  * DESIGN.md: VM results (shared prefix, elevation, sg-procagent, the real
+    session from a view); patches 0002 and 0003.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 08:00:00 -0700
+
+sg-ns (0.1.0-7) experimental; urgency=medium
+
+  * DESIGN.md: host measurements of the wine-sg owner patch.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 05:00:00 -0700
+
+sg-ns (0.1.0-6) experimental; urgency=medium
+
+  * tests/wine-gate.sh: no request to the machine's SG Defender service
+    (SG_DEFENDER_SOCKET points nowhere).
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 01:45:00 -0700
+
+sg-ns (0.1.0-5) experimental; urgency=medium
+
+  * -q also skips a statement that names an unset variable or a 9P server
+    that is not there. The windows view mounts the session's clipboard
+    server at /run/sg/clipboard when there is one; tmpfiles.d makes the
+    mount points.
+  * DESIGN.md: "login namespace" and "views' user namespace" as two terms;
+    the owner patch as reworked (asked by namespace, fails closed); Wine's
+    clipboard hook.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 01:30:00 -0700
+
+sg-ns (0.1.0-4) experimental; urgency=medium
+
+  * One mount namespace per view and session, kept by the session server:
+    every start of a view joins it, its file servers exist once, -e gives
+    a private copy. Gate: tests/shared-gate.sh.
+  * sg-clipd (prototype, not installed): the clipboard as a 9P2000 file
+    server. Gate: tests/clip-gate.sh.
+  * sg-9pfs(1). The 9P gate's held-read rows fail by themselves instead of
+    by the time limit.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Tue, 29 Dec 2026 00:30:00 -0700
+
+sg-ns (0.1.0-3) experimental; urgency=medium
+
+  * sg-9pfs: a 9P2000 server's tree as a FUSE file system, without
+    privilege; "mount 9p socket old" uses it. The kernel's client is now
+    "mount v9fs". Gate: tests/9p-gate.sh with tests/p9serve.c.
+  * A file server that does not start no longer hangs the launcher; the
+    root of a FUSE mount is primed so that files can be created in it.
+  * DESIGN.md: session integration, measured cost of the bridge.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Mon, 28 Dec 2026 23:00:00 -0700
+
+sg-ns (0.1.0-2) experimental; urgency=medium
+
+  * Views are slaves of the namespace they were copied from, not private:
+    a drive mounted later appears in running views; nothing goes back.
+    Gate: tests/slave-gate.sh.
+  * Gate: the spawn server refuses another uid (a subordinate uid of the
+    caller's, or nobody when run by root).
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Mon, 28 Dec 2026 21:00:00 -0700
+
+sg-ns (0.1.0-1) experimental; urgency=medium
+
+  * First version: views from recipes (bind, union, mount tmpfs/fuse/9p, ro,
+    hide, env), built in an unprivileged user and mount namespace; a spawn
+    server for starts from one view into another.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Mon, 28 Dec 2026 20:00:00 -0700

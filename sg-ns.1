@@ -1,0 +1,178 @@
+.\" SPDX-License-Identifier: GPL-2.0-or-later
+.TH SG-NS 1 "December 2026" "sg-ns" "Stained Glass OS"
+.SH NAME
+sg-ns \- start a program in a personality's view of the system
+.SH SYNOPSIS
+.B sg-ns
+.RB [ \-nv ]
+.RB [ \-e
+.IR statement ]...
+.I view
+.RB [ \-\- ]
+.I command
+.RI [ args ...]
+.br
+.B sg-ns \-p
+.RB [ \-e
+.IR statement ]...
+.I view
+.br
+.B sg-ns \-s
+.br
+.B sg-ns \-t
+.SH DESCRIPTION
+.B sg-ns
+builds the view of the system that a recipe describes and runs
+.I command
+in it. The view is a mount namespace of the command's own; it is inherited
+by everything the command starts and is gone when the last of them ends.
+No privilege is needed and none is gained.
+.PP
+.I view
+is a recipe name
+.RB ( linux ,
+.BR windows ,
+.BR plan9 ;
+other packages bring more),
+looked up in
+.BR $SG_NS_PATH ,
+else in
+.IR ~/.config/sg-ns ,
+.IR /etc/sg-ns ,
+.IR /usr/share/sg-ns ,
+followed by the files (names of letters, digits, _ and \- only) of
+.IB name .d
+in each of those directories; or a recipe file (a name with a slash); or
+.B .
+for the view the caller is in, to be changed with
+.BR \-e .
+.SH OPTIONS
+.TP
+.BI \-e " statement"
+One more recipe statement, applied after the recipe. May be repeated.
+.TP
+.B \-n
+Build on the caller's own view; never hand the start to the spawn server.
+.TP
+.B \-o
+If the view cannot be had (its recipe is in error, it cannot be built or
+entered, or no session server answers), run the command where the caller
+is, with
+.B SG_NS_FAILED
+set to the view's name, instead of failing. This is said once per session
+and view, on standard error and in the system log
+.RB ( "journalctl \-t sg\-ns" ),
+and the reason is kept in
+.IR $XDG_RUNTIME_DIR/sg\-ns/failed. view. For callers that must
+start whatever happens (a session's shell). Not with
+.B \-e
+or
+.BR \-n .
+.TP
+.B \-u
+A named view whose recipe mounts nothing still joins the session's user
+namespace.
+.TP
+.B \-p
+Print what the recipe does and exit.
+.TP
+.B \-r
+Ask the session's server to look the view over now: a file server that
+came up after the view was built, or was started again after it died, gets
+its mount, for the programs already in the view too. (The server also looks
+when a start joins the view, at most every 2 seconds.)
+.TP
+.B \-s
+Run the session's spawn server, on
+.B $SG_NS_SOCKET
+or
+.IR $XDG_RUNTIME_DIR/sg-ns/spawn .
+The server keeps one user namespace for the session and one mount
+namespace per view: every start of a view joins it, so a view's file
+servers exist once. A named view asked for from inside another view is
+started by the server from the namespace it runs in (the login's).
+.TP
+.B \-t
+Exit 0 if views can be built here.
+.TP
+.B \-v
+Report statements that were skipped.
+.SH RECIPES
+One statement a line; # starts a comment; 'single quotes' keep spaces;
+$NAME is taken from the environment.
+.TP
+.BI "bind [\-abcq] " "new old"
+.I new
+appears at
+.IR old .
+.B \-b
+and
+.B \-a
+make a union with
+.I new
+searched before or after
+.IR old ;
+.B \-bc
+lets files be created, in
+.IR new .
+.B \-q
+skips the statement if it fails.
+.TP
+.BI "mount [\-q] tmpfs " "old [options]"
+An empty directory in memory.
+.TP
+.BI "mount [\-q] fuse " "old command [args...]"
+Starts
+.I command
+as the file server of
+.IR old ;
+.B %f
+in
+.I args
+becomes the /dev/fd name of the mounted FUSE descriptor.
+.TP
+.BI "mount [\-q] 9p " "socket old [options]"
+The tree of a 9P2000 file server on a Unix socket, through
+.BR sg-9pfs ,
+a FUSE server that is a 9P client. Options: aname=NAME, uname=NAME, cache.
+.TP
+.BI "mount [\-q] v9fs " "socket old [options]"
+The kernel's own 9P client (needs a kernel that allows it in a user
+namespace; Linux 6.12 does not).
+.TP
+.BI "ro [\-q] " path
+.I path
+becomes read-only.
+.TP
+.BI "rw [\-q] " path
+.I path
+becomes writable again (after
+.BR "ro /" ,
+which makes the whole view read-only).
+.TP
+.BI "mkdir [\-q] " path "\fR, \fPtouch [\-q] " path
+Make a directory (with missing parents) or an empty file to mount on. Only
+inside a tmpfs this same recipe mounted.
+.TP
+.BI "env \-f[q] " file
+NAME=VALUE lines from a file into the environment.
+.TP
+.BI hide " path"
+.I path
+looks empty.
+.TP
+.BI env " NAME=VALUE" "\fR, \fPunset " NAME "\fR, \fPcd " dir "\fR, \fP. " file
+Environment, working directory, include.
+.SH EXIT STATUS
+That of
+.IR command ;
+125 if the view could not be built, 126 or 127 if the command could not be
+run.
+.SH ENVIRONMENT
+.B SG_NS_VIEW
+is set to the view's name for the command.
+.SH SEE ALSO
+.BR sg-9pfs (1),
+.BR unshare (1),
+.BR user_namespaces (7),
+.BR mount_namespaces (7)

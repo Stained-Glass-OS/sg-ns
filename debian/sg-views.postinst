@@ -1,0 +1,18 @@
+#!/bin/sh
+# The switch and the apt pin are put in place here and taken away in prerm:
+# as files of the package under /etc they would be configuration files, and
+# those stay when a package is removed -- views would stay on, and the pin too.
+# Also after a removal that was started and then given up (abort-remove,
+# abort-deconfigure): prerm has taken them away by then.
+set -e
+case "$1" in
+configure|abort-remove|abort-deconfigure)
+    mkdir -p /etc/sg-ns /etc/apt/preferences.d
+    # the pin first: views are never on while the packages could leave the suite
+    cp /usr/share/sg-views/apt-pin /etc/apt/preferences.d/sg-views
+    cp /usr/share/sg-views/views /etc/sg-ns/views
+    # (the channel's source, should the key have come after the channel package was configured)
+    [ ! -x /usr/share/sg-views-channel/add-source ] || /usr/share/sg-views-channel/add-source || true
+    ;;
+esac
+#DEBHELPER#

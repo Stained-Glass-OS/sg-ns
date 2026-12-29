@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint-check-package:
+    name: lint, gates, package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Debian trixie, as the image; the same mirror of the official image the other repositories use.
+    # Privileged: the gates make user and mount namespaces and mount FUSE file systems, which the
+    # default container profile refuses. Without it they say SKIP (exit 77), which is not a pass.
+    container:
+      image: ghcr.io/stained-glass-os/debian:trixie
+      options: --user root --privileged --device /dev/fuse
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential debhelper devscripts git make python3 shellcheck lintian \
+            util-linux uidmap procps fuse3 bubblewrap
+
+      - name: Lint
+        run: |
+          git config --global --add safe.directory "$PWD"
+          make lint
+
+      - name: Build the packages
+        run: |
+          dpkg-buildpackage -b -us -uc
+          mkdir -p artifacts && cp ../sg-ns_*.deb ../sg-views_*.deb ../sg-views-channel_*.deb artifacts/
+          lintian --fail-on error ../sg-ns_*.changes
+
+      # The gates' own account: an ordinary user, as a session's is (views are user namespaces for
+      # it; it has subordinate uids for the rows that need a second uid). With the package
+      # installed, so that the rows about /usr/share/sg-ns run. Here a row that says SKIP is a
+      # failure: every precondition is meant to be there.
+      - name: Gates (as an ordinary user, nothing may be skipped)
+        run: |
+          dpkg -i ../sg-ns_*.deb
+          useradd -m gate
+          chmod 666 /dev/fuse
+          cp -a . /home/gate/tree && chown -R gate:gate /home/gate/tree
+          cd /home/gate/tree
+          runuser -u gate -- env TMPDIR=/var/tmp make check > check.log 2>&1 || { cat check.log; exit 1; }
+          cat check.log
+          ! grep '^SKIP' check.log
+
+      # root: views need no user namespace of their own, so some rows have nothing to tell apart
+      # there and say SKIP; and once more as uid 0 in a user namespace of one uid.
+      - name: Gates (as root)
+        run: make check
+
+      - name: Gates (root in a user namespace)
+        run: unshare -r make check
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: sg-ns-packages
+          path: artifacts/*.deb

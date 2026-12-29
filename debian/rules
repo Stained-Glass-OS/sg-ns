@@ -1,0 +1,11 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_install:
+	$(MAKE) install DESTDIR=$(CURDIR)/debian/sg-ns
+	install -D -m 644 debian/views.switch $(CURDIR)/debian/sg-views/usr/share/sg-views/views
+	install -D -m 644 debian/views.pin $(CURDIR)/debian/sg-views/usr/share/sg-views/apt-pin
+	install -D -m 644 debian/views-channel.sources $(CURDIR)/debian/sg-views-channel/usr/share/sg-views-channel/stained-glass-views.sources
+	install -D -m 644 debian/views-channel.pin $(CURDIR)/debian/sg-views-channel/usr/share/sg-views-channel/apt-pin
+	install -D -m 755 debian/views-channel.add-source $(CURDIR)/debian/sg-views-channel/usr/share/sg-views-channel/add-source
