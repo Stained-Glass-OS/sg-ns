@@ -2,3 +2,5 @@
 # Empty and root-owned; a view puts a server's tree over one for its own programs only.
 d /run/sg 0755 root root -
 d /run/sg/clipboard 0555 root root -
+d /run/sg/notify 0555 root root -
+d /run/sg/settings 0555 root root -

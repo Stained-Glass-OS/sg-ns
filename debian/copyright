@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: sg-ns
-Source: https://freesoft.page/
+Source: https://github.com/Stained-Glass-OS/sg-ns
 
 Files: *
 Copyright: 2026 Stained Glass OS contributors

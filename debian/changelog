@@ -1,3 +1,23 @@
+sg-ns (0.1.0-35) trixie-views; urgency=medium
+
+  * Notifications and the look as files in a view (DESIGN.md, sections 10
+    and 11): sg-notifyd (/run/sg/notify: a program posts by writing a
+    file, and reads, changes and withdraws only what it posted; whose a
+    notification is, the server decides from the peer), sg-settingsd
+    (/run/sg/settings, read-only), and the bridge's "callers" option
+    (every request is walked from the calling process's own attach). The
+    session starts them per login ($SG_NS_SRV). Programs of other accounts
+    cannot post: the server's second socket is not used.
+  * sg-9pfs: when its mount goes, what is still open is closed in order
+    before the bridge ends (a finished write, committed at the close, was
+    lost now and then when a view ended right after it).
+  * sg-ns -q VIEW: is there such a view? 0 yes, 1 no, 2 its recipe does
+    not read. Nothing is built or started.
+  * sg-ns.1: a statement takes its flags as one word.
+  * debian/control: Homepage and Vcs fields.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Thu, 31 Dec 2026 18:00:00 -0700
+
 sg-ns (0.1.0-29) trixie-views; urgency=medium
 
   * Review 3: the look-over never waits for its looker beyond the limit

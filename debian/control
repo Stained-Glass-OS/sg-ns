@@ -4,6 +4,9 @@ Priority: optional
 Maintainer: Stained Glass OS <ke7oxh@gmail.com>
 Build-Depends: debhelper-compat (= 13)
 Standards-Version: 4.7.2
+Homepage: https://github.com/Stained-Glass-OS/sg-ns
+Vcs-Git: https://github.com/Stained-Glass-OS/sg-ns.git
+Vcs-Browser: https://github.com/Stained-Glass-OS/sg-ns
 Rules-Requires-Root: no
 
 Package: sg-ns

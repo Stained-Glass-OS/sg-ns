@@ -371,6 +371,7 @@ struct node {
     uint64_t qpath, nlookup;
     uint32_t fid;
     int dir, hashed;
+    char *path; /* callers mode: its names from the root, "a/b" */
     struct node *next; /* same hash bucket */
 };
 
@@ -386,6 +387,227 @@ static struct node *node_of(uint64_t nodeid)
 static uint64_t id_of(struct node *n)
 {
     return n == &root ? FUSE_ROOT_ID : (uint64_t)(uintptr_t)n;
+}
+
+/*
+ * "callers" mode (DESIGN.md, section 10): the server gives every calling
+ * process a tree of its own, so nothing is done through a fid that hangs off
+ * another caller's tree. Each calling process (the kernel's number for it,
+ * with every request) has an attach of its own, named "caller=PID"; a file
+ * is reached by walking its names from the CALLER's root, each time. The
+ * kernel is told to keep no names and no attributes (it asks again, for
+ * whoever asks), so what one program looked up is not another's to use.
+ */
+static int opt_callers;
+static const char *opt_uname;
+static __thread uint32_t cur_pid; /* the request being served: who asks */
+/* How many calling processes have an attach at a time. Far fewer than the
+ * fids a server gives one connection: each attach is a fid held. An entry
+ * goes when its process is gone (looked for whenever a new one is needed),
+ * and the least recently used goes when the table is full. An entry that a
+ * request is using at the moment (refs) is never given away: its fid goes
+ * only when the last request with it is done. */
+#define MAXCALLERS 96
+static struct caller {
+    uint32_t tgid, fid; /* fid 0: the slot is free */
+    unsigned long long start, used, exe; /* exe: which program it is running (an exec is another program) */
+    int refs, doomed; /* doomed: not to be found any more; let go when refs is 0 */
+} callers[MAXCALLERS];
+static pthread_mutex_t callers_lk = PTHREAD_MUTEX_INITIALIZER;
+static unsigned long long callers_clock;
+
+static int do_clunk(struct call *c, uint32_t fid);
+
+/* The calling process (not thread), when it started and what it runs: a
+ * number that came round again is another process, a process that did an
+ * exec is another program; each gets another attach. */
+static int caller_identity(uint32_t pid, uint32_t *tgid, unsigned long long *start, unsigned long long *exe)
+{
+    char path[64], buf[1024], *q;
+    struct stat st;
+    FILE *f;
+    int ok = 0;
+
+    snprintf(path, sizeof(path), "/proc/%u/status", pid);
+    if (!(f = fopen(path, "re")))
+        return -1;
+    while (fgets(buf, sizeof(buf), f))
+        if (sscanf(buf, "Tgid: %u", tgid) == 1)
+            ok = 1;
+    fclose(f);
+    if (!ok)
+        return -1;
+    snprintf(path, sizeof(path), "/proc/%u/stat", *tgid);
+    if (!(f = fopen(path, "re")))
+        return -1;
+    ok = fgets(buf, sizeof(buf), f) && (q = strrchr(buf, ')')) &&
+         sscanf(q + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %llu", start) == 1;
+    fclose(f);
+    snprintf(path, sizeof(path), "/proc/%u/exe", *tgid);
+    *exe = stat(path, &st) == 0 ? ((unsigned long long)st.st_dev << 40) ^ (unsigned long long)st.st_ino : 0;
+    return ok ? 0 : -1;
+}
+
+static int caller_gone(const struct caller *e)
+{
+    uint32_t tgid;
+    unsigned long long start, exe;
+
+    return caller_identity(e->tgid, &tgid, &start, &exe) < 0 || start != e->start;
+}
+
+/* Takes the caller's entry for the length of one walk (caller_put after).
+ * Fids to clunk are collected and clunked with the lock let go. */
+static int caller_get(struct call *c, struct caller **out)
+{
+    uint32_t tgid, old[MAXCALLERS];
+    unsigned long long start, exe;
+    struct caller *e = NULL, *slot = NULL, *lru = NULL;
+    char aname[32];
+    int rc = 0, nold = 0;
+
+    if (!cur_pid || caller_identity(cur_pid, &tgid, &start, &exe) < 0)
+        return -EACCES; /* nobody the kernel names: nobody's tree */
+#ifdef SG_MUTANT_9PFS_ONE_CALLER
+    {
+        static uint32_t tgid0;
+        static unsigned long long start0, exe0;
+
+        if (!tgid0)
+            tgid0 = tgid, start0 = start, exe0 = exe;
+        tgid = tgid0, start = start0, exe = exe0;
+    }
+#endif
+    pthread_mutex_lock(&callers_lk);
+    for (int i = 0; i < MAXCALLERS; i++)
+        if (callers[i].fid && !callers[i].doomed && callers[i].tgid == tgid) {
+#ifdef SG_MUTANT_9PFS_EXEC_SAME
+            if (callers[i].start == start)
+#else
+            if (callers[i].start == start && callers[i].exe == exe)
+#endif
+                e = &callers[i];
+            else
+                callers[i].doomed = 1; /* the number, or the process after an exec: not that program */
+        }
+    if (!e) {
+        /* a new one is needed: first, whoever is gone goes */
+        for (int i = 0; i < MAXCALLERS; i++)
+            if (callers[i].fid && !callers[i].doomed && caller_gone(&callers[i]))
+                callers[i].doomed = 1;
+        for (int i = 0; i < MAXCALLERS; i++) {
+            if (callers[i].fid && callers[i].doomed && callers[i].refs == 0) {
+                old[nold++] = callers[i].fid;
+                memset(&callers[i], 0, sizeof(callers[i]));
+            }
+            if (!callers[i].fid && !slot)
+                slot = &callers[i];
+            if (callers[i].fid && !callers[i].doomed && callers[i].refs == 0 && (!lru || callers[i].used < lru->used))
+                lru = &callers[i];
+        }
+        if (!slot && lru) { /* full of the living: the one used longest ago, if nobody is using it now */
+            old[nold++] = lru->fid;
+            memset(lru, 0, sizeof(*lru));
+            slot = lru;
+        }
+        if (!slot) {
+            rc = -EAGAIN;
+        } else {
+            uint32_t fid = new_fid();
+
+            snprintf(aname, sizeof(aname), "caller=%u", tgid);
+            begin(c, Tattach);
+            p4(c, fid);
+            p4(c, NOFID);
+            pstr(c, opt_uname && *opt_uname ? opt_uname : "none");
+            pstr(c, aname);
+            rc = rpc(c, NULL, 0);
+            if (rc < 0) {
+                put_fid(fid);
+            } else {
+                e = slot;
+                e->tgid = tgid;
+                e->start = start;
+                e->exe = exe;
+                e->fid = fid;
+            }
+        }
+    }
+    if (e) {
+        e->used = ++callers_clock;
+        e->refs++;
+        *out = e;
+    }
+    pthread_mutex_unlock(&callers_lk);
+    for (int i = 0; i < nold; i++)
+        do_clunk(c, old[i]);
+    return rc;
+}
+
+static void caller_put(struct call *c, struct caller *e)
+{
+    uint32_t old = 0;
+
+    pthread_mutex_lock(&callers_lk);
+    e->refs--;
+    if (e->doomed && e->refs == 0) {
+        old = e->fid;
+        memset(e, 0, sizeof(*e));
+    }
+    pthread_mutex_unlock(&callers_lk);
+    if (old)
+        do_clunk(c, old);
+}
+
+/* The fid to do something to a node through: the node's own, or in callers
+ * mode one walked for this caller (1 is returned: clunk it after). */
+static int base_fid(struct call *c, struct node *n, uint32_t *out)
+{
+    struct caller *who = NULL;
+    uint32_t fid;
+    const char *q = n->path ? n->path : "";
+    int rc, names = 0;
+
+    if (!opt_callers) {
+        *out = n->fid;
+        return 0;
+    }
+    for (const char *e = q; *e; e++)
+        if (e == q || e[-1] == '/')
+            names++;
+    if (names > 16)
+        return -ENAMETOOLONG;
+    if ((rc = caller_get(c, &who)) < 0)
+        return rc;
+    fid = new_fid();
+    begin(c, Twalk);
+    p4(c, who->fid);
+    p4(c, fid);
+    p2(c, (unsigned)names);
+    while (*q) {
+        char name[256];
+        size_t len = strcspn(q, "/");
+
+        snprintf(name, sizeof(name), "%.*s", (int)(len < 255 ? len : 255), q);
+        pstr(c, name);
+        q += len + (q[len] == '/');
+    }
+    rc = rpc(c, NULL, 0);
+    if (rc == 0 && (c->rxlen < 9 || g2(c->rx + 7) != (unsigned)names))
+        rc = -ENOENT; /* not in THIS caller's tree */
+    caller_put(c, who); /* the walk is done: the new fid stands by itself */
+    if (rc < 0) {
+        put_fid(fid);
+        return rc;
+    }
+    *out = fid;
+    return 1;
+}
+
+static void base_done(struct call *c, int temp, uint32_t fid)
+{
+    if (temp > 0)
+        do_clunk(c, fid);
 }
 
 struct p9stat {
@@ -515,11 +737,15 @@ static const struct wstat keep = { 0xffffffffu, 0xffffffffu, 0xffffffffu, ~(uint
 static int lookup(struct call *c, struct node *parent, const char *name, struct node **out,
                   struct p9stat *st)
 {
-    uint32_t fid = new_fid();
+    uint32_t fid, base;
     struct node *n;
-    int rc;
+    int rc, temp;
 
-    rc = do_walk(c, parent->fid, fid, name);
+    if ((temp = base_fid(c, parent, &base)) < 0)
+        return temp;
+    fid = new_fid();
+    rc = do_walk(c, base, fid, name);
+    base_done(c, temp, base);
     if (rc < 0) {
         put_fid(fid);
         return rc;
@@ -538,13 +764,21 @@ static int lookup(struct call *c, struct node *parent, const char *name, struct 
     } else {
         n = xalloc(sizeof(*n));
         n->qpath = st->qpath;
-        n->fid = fid;
+        n->fid = opt_callers ? NOFID : fid; /* callers mode: a node keeps no fid, it is walked to each time */
+        if (opt_callers) {
+            size_t len = (parent->path ? strlen(parent->path) : 0) + strlen(name) + 2;
+
+            n->path = xalloc(len);
+            snprintf(n->path, len, "%s%s%s", parent->path && *parent->path ? parent->path : "",
+                     parent->path && *parent->path ? "/" : "", name);
+        } else {
+            fid = NOFID;
+        }
         n->dir = !!(st->mode & DMDIR);
         n->nlookup = 1;
         n->hashed = 1;
         n->next = buckets[st->qpath % NBUCKET];
         buckets[st->qpath % NBUCKET] = n;
-        fid = NOFID;
     }
     pthread_mutex_unlock(&tlk);
     if (fid != NOFID)
@@ -570,6 +804,7 @@ static void forget(struct call *c, uint64_t nodeid, uint64_t count)
             }
         }
         fid = n->fid;
+        free(n->path);
         free(n);
     }
     pthread_mutex_unlock(&tlk);
@@ -591,15 +826,60 @@ struct handle {
     struct dirent9 *ents;
     size_t nents;
     struct handle *later; /* in the list of closes that met "busy" */
+    struct handle *prev, *next; /* every open handle, for the end (opened) */
+    int tracked;
 };
+
+/* Every open handle. The kernel tells a close by a RELEASE that it sends in
+ * its own time, and drops the ones not yet answered when the mount goes (a
+ * view ending right after a program closed a file). 9P commits at the
+ * close: so when the mount is gone, what is still open here is closed in
+ * order before this program ends, or a write that was finished would be
+ * lost. */
+static struct handle *opened;
+
+static void track(struct handle *h)
+{
+    pthread_mutex_lock(&tlk);
+    h->next = opened;
+    h->prev = NULL;
+    if (opened)
+        opened->prev = h;
+    opened = h;
+    h->tracked = 1;
+    pthread_mutex_unlock(&tlk);
+}
+
+static int untrack(struct handle *h)
+{
+    int was;
+
+    pthread_mutex_lock(&tlk);
+    was = h->tracked;
+    if (was) {
+        if (h->prev)
+            h->prev->next = h->next;
+        else
+            opened = h->next;
+        if (h->next)
+            h->next->prev = h->prev;
+        h->tracked = 0;
+    }
+    pthread_mutex_unlock(&tlk);
+    return was;
+}
 
 static int open_fid(struct call *c, struct node *n, unsigned omode, struct handle **out)
 {
-    uint32_t fid = new_fid();
+    uint32_t fid, base;
     struct handle *h;
-    int rc;
+    int rc, temp;
 
-    rc = do_walk(c, n->fid, fid, NULL);
+    if ((temp = base_fid(c, n, &base)) < 0)
+        return temp;
+    fid = new_fid();
+    rc = do_walk(c, base, fid, NULL);
+    base_done(c, temp, base);
     if (rc < 0) {
         put_fid(fid);
         return rc;
@@ -616,6 +896,7 @@ static int open_fid(struct call *c, struct node *n, unsigned omode, struct handl
     h->fid = fid;
     h->dir = n->dir;
     pthread_mutex_init(&h->lock, NULL);
+    track(h);
     *out = h;
     return 0;
 }
@@ -738,10 +1019,15 @@ static void fill_open(struct fuse_open_out *o, struct handle *h)
 
 static int remove_name(struct call *c, struct node *parent, const char *name)
 {
-    uint32_t fid = new_fid();
-    int rc = do_walk(c, parent->fid, fid, name);
+    uint32_t fid, base;
+    int rc, temp;
     uint64_t qpath;
 
+    if ((temp = base_fid(c, parent, &base)) < 0)
+        return temp;
+    fid = new_fid();
+    rc = do_walk(c, base, fid, name);
+    base_done(c, temp, base);
     if (rc < 0) {
         put_fid(fid);
         return rc;
@@ -773,9 +1059,14 @@ static int remove_name(struct call *c, struct node *parent, const char *name)
 static int create(struct call *c, struct node *parent, const char *name, uint32_t perm, unsigned omode,
                   struct handle **h)
 {
-    uint32_t fid = new_fid();
-    int rc = do_walk(c, parent->fid, fid, NULL);
+    uint32_t fid, base;
+    int rc, temp;
 
+    if ((temp = base_fid(c, parent, &base)) < 0)
+        return temp;
+    fid = new_fid();
+    rc = do_walk(c, base, fid, NULL);
+    base_done(c, temp, base);
     if (rc < 0) {
         put_fid(fid);
         return rc;
@@ -794,15 +1085,44 @@ static int create(struct call *c, struct node *parent, const char *name, uint32_
     (*h)->fid = fid;
     (*h)->dir = !!(perm & DMDIR);
     pthread_mutex_init(&(*h)->lock, NULL);
+    track(*h);
     return 0;
 }
 
 static void release(struct call *c, struct handle *h)
 {
+#ifdef SGNS_TEST_SLOW_RELEASE /* gates only: a close the kernel tells late */
+    usleep(700000);
+#endif
+    if (!untrack(h))
+        return; /* closed at the end already (end_of_mount) */
     do_clunk(c, h->fid);
     pthread_mutex_destroy(&h->lock);
     free(h->ents);
     free(h);
+}
+
+/* The mount is gone: close what is open, then end. Once; a server that does
+ * not answer does not keep this program. */
+static void end_of_mount(struct call *c)
+{
+    static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;
+    struct handle *h;
+
+    pthread_mutex_lock(&once); /* (never unlocked: the others wait here for the exit) */
+    alarm(5);
+#ifndef SG_MUTANT_9PFS_END_DROPS
+    for (;;) {
+        pthread_mutex_lock(&tlk);
+        h = opened;
+        pthread_mutex_unlock(&tlk);
+        if (!h)
+            break;
+        if (untrack(h))
+            do_clunk(c, h->fid);
+    }
+#endif
+    exit(0);
 }
 
 static void interrupt(struct worker *w, const struct fuse_in_header *in, uint64_t unique)
@@ -852,6 +1172,11 @@ static void serve(struct worker *w, size_t len)
     int rc;
 
     (void)len;
+    cur_pid = in->pid;
+    if (opt_callers && (in->opcode == FUSE_RENAME || in->opcode == FUSE_RENAME2)) {
+        reply(in, -EPERM, NULL, 0, NULL, 0);
+        return;
+    }
     switch (in->opcode) {
     case FUSE_LOOKUP: {
         struct fuse_entry_out e;
@@ -875,8 +1200,11 @@ static void serve(struct worker *w, size_t len)
     }
     case FUSE_GETATTR: {
         struct fuse_attr_out ao;
+        uint32_t base;
+        int temp = base_fid(c, n, &base);
 
-        rc = do_stat(c, n->fid, &st);
+        rc = temp < 0 ? temp : do_stat(c, base, &st);
+        base_done(c, temp, base);
         memset(&ao, 0, sizeof(ao));
         ao.attr_valid = opt_cache ? 1 : 0;
         if (rc == 0)
@@ -911,10 +1239,17 @@ static void serve(struct worker *w, size_t len)
             ws.atime = (sa->valid & FATTR_ATIME_NOW) ? (uint32_t)time(NULL) : (uint32_t)sa->atime;
             any = 1;
         }
-        if (rc == 0 && any)
-            rc = do_wstat(c, n->fid, &ws);
-        if (rc == 0)
-            rc = do_stat(c, n->fid, &st);
+        if (rc == 0) {
+            uint32_t base;
+            int temp = base_fid(c, n, &base);
+
+            rc = temp < 0 ? temp : 0;
+            if (rc == 0 && any)
+                rc = do_wstat(c, base, &ws);
+            if (rc == 0)
+                rc = do_stat(c, base, &st);
+            base_done(c, temp, base);
+        }
         memset(&ao, 0, sizeof(ao));
         ao.attr_valid = opt_cache ? 1 : 0;
         if (rc == 0)
@@ -1165,7 +1500,8 @@ static void serve(struct worker *w, size_t len)
         break;
     case FUSE_DESTROY:
         reply(in, 0, NULL, 0, NULL, 0);
-        exit(0);
+        end_of_mount(c);
+        break;
     default:
         /* symlinks, hard links, extended attributes, locks: not in 9P2000 */
         reply(in, -ENOSYS, NULL, 0, NULL, 0);
@@ -1212,8 +1548,8 @@ static void *work(void *arg)
         if (n < 0) {
             if (errno == EINTR || errno == ENOENT)
                 continue;
-            if (errno == ENODEV)
-                exit(0); /* unmounted: the view is gone */
+            if (errno == ENODEV || errno == ECONNABORTED)
+                end_of_mount(&w->c); /* unmounted (or the connection ended with requests waiting): the view is gone */
             fatal("/dev/fuse: %s", strerror(errno));
         }
         if ((size_t)n < sizeof(*in))
@@ -1328,13 +1664,15 @@ int main(int argc, char **argv)
     int rc;
 
     if (argc < 3 || argc > 4 || sscanf(argv[1], "/dev/fd/%d", &dev) != 1) {
-        fprintf(stderr, "usage: sg-9pfs /dev/fd/N socket [aname=NAME,uname=NAME,cache]\n");
+        fprintf(stderr, "usage: sg-9pfs /dev/fd/N socket [aname=NAME,uname=NAME,cache,callers]\n");
         return 2;
     }
     opts = strdup(argc == 4 ? argv[3] : "");
     for (o = strtok_r(opts, ",", &save); o; o = strtok_r(NULL, ",", &save)) {
         if (!strcmp(o, "cache"))
             opt_cache = 1;
+        else if (!strcmp(o, "callers"))
+            opt_callers = 1;
         else if (!strncmp(o, "aname=", 6))
             aname = o + 6;
         else if (!strncmp(o, "uname=", 6))
@@ -1342,6 +1680,9 @@ int main(int argc, char **argv)
         else
             fatal("unknown option '%s'", o);
     }
+    if (opt_callers && opt_cache)
+        fatal("callers and cache do not go together (what one program looked up is not another's)");
+    opt_uname = uname;
     my_uid = getuid();
     my_gid = getgid();
     memset(&sa, 0, sizeof(sa));

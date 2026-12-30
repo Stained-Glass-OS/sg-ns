@@ -69,6 +69,16 @@ is "$((s0 + 1))" "$(cat "$T/x/after")" "the server goes on"
 V sh -c "echo clear > $C/ctl"; is "0 0" "$(V sh -c "ls $C/formats | wc -l; wc -c < $C/text" | tr '\n' ' ' | sed 's/ $//')" "clear empties it"
 V sh -c ": > $C/text"; is "$((s0 + 3))" "$(V cat "$C/seq")" "truncating text is a change too (an empty clipboard)"
 is "seq $((s0 + 3))" "$(V head -n 1 "$C/ctl")" "ctl reports the state"
+# A view that ends right after a program closed a file: the kernel tells the close late, and drops it when
+# the mount goes. What was written must not be lost. (A bridge built here whose closes come late; with the
+# bridge as it was, this row fails every time, and the row above failed now and then on a busy machine.)
+SRCDIR=${SG_NS_SRC:-$HERE/../src}
+if command -v cc > /dev/null && [ -f "$SRCDIR/9pfs.c" ] && cc -std=c11 -O2 -DSGNS_VERSION='"gate"' -DSGNS_TEST_SLOW_RELEASE ${SG_9PFS_MUTANT:+-D$SG_9PFS_MUTANT} -o "$T/sg-9pfs-slow" "$SRCDIR/9pfs.c" -lpthread 2> "$T/cc.err"; then
+    SG_NS_9PFS=$T/sg-9pfs-slow V sh -c "echo written-then-gone > $C/text"
+    is "written-then-gone" "$(V cat "$C/text")" "a write closed just before its view ended is kept (the bridge closes what is open when the mount goes)"
+else
+    skip "no compiler or sources here: the row for a close the kernel tells late"
+fi
 
 # Who is let in. Another uid: refused even with the file modes opened up.
 cat > "$T/probe.py" <<'X'

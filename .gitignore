@@ -12,3 +12,6 @@ tests/p9serve
 sg-clipd
 debian/sg-views/
 debian/sg-views-channel/
+sg-settingsd
+sg-notifyd
+debian/*.debhelper

@@ -25,6 +25,8 @@ static void usage(FILE *f)
 {
     fputs("usage: sg-ns [-nouv] [-e statement]... view [--] command [args...]\n"
           "       sg-ns -p [-e statement]... view     print what the recipe does\n"
+          "       sg-ns -q view                       is there such a view? (exit 0: yes,\n"
+          "                                           1: no, 2: its recipe does not read)\n"
           "       sg-ns -r view                       look over the session's view: mount\n"
           "                                           file servers that came up since\n"
           "       sg-ns -s                            serve starts from other views\n"
@@ -185,10 +187,11 @@ int main(int argc, char **argv)
 {
     struct recipe r = { NULL, 0 }, extra = { NULL, 0 };
     int opt, nest = 0, print = 0, nextra = 0, srv, in_base = 0, or_here = 0, refresh = 0, loaded;
+    int query = 0;
     const char *view;
     char *cwd;
 
-    while ((opt = getopt(argc, argv, "+e:nouvprsthV")) != -1) {
+    while ((opt = getopt(argc, argv, "+e:nouvpqrsthV")) != -1) {
         switch (opt) {
         case 'e':
             recipe_add_line(&extra, "-e", ++nextra, optarg);
@@ -207,6 +210,9 @@ int main(int argc, char **argv)
             break;
         case 'p':
             print = 1;
+            break;
+        case 'q':
+            query = 1;
             break;
         case 'r':
             refresh = 1;
@@ -231,6 +237,17 @@ int main(int argc, char **argv)
         return 125;
     }
     view = argv[optind++];
+    if (query) {
+        /* Is there such a view? Nothing is built or started. 0: a recipe of
+         * that name is there and reads; 1: there is none; 2: there is one
+         * and it does not read (what is wrong with it is written). */
+        struct plan qp;
+
+        recipe_quiet = 1;
+        if (recipe_load(&r, view) < 0)
+            return recipe_missing ? 1 : 2;
+        return recipe_eval(&r, &qp) < 0 ? 2 : 0; /* (its statements too, as they read here) */
+    }
     loaded = recipe_load(&r, view);
     /* (with -o a recipe that cannot be read is one more way a view cannot
      * be had: decided below, where the command is known) */

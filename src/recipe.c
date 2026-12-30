@@ -259,6 +259,10 @@ static int good_name(const char *s)
     return 1;
 }
 
+/* Set by recipe_load when there is no recipe of that name at all (not: one
+ * that cannot be read). recipe_quiet: that case is not written about. */
+int recipe_missing, recipe_quiet;
+
 int recipe_load(struct recipe *r, const char *view)
 {
     const char *path = getenv("SG_NS_PATH");
@@ -295,7 +299,9 @@ int recipe_load(struct recipe *r, const char *view)
         }
         free(file);
     }
-    warnx_("no recipe for view '%s' in %s", view, path);
+    recipe_missing = 1;
+    if (!recipe_quiet)
+        warnx_("no recipe for view '%s' in %s", view, path);
     goto out;
 found:
     /* What other packages (and the user) add to this view: the files of NAME.d in

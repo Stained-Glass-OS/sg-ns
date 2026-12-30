@@ -68,6 +68,7 @@ int read_all(int fd, void *buf, size_t len);
 /* recipe.c */
 void recipe_add_line(struct recipe *r, const char *file, int no, const char *text);
 int recipe_load(struct recipe *r, const char *view);
+extern int recipe_missing, recipe_quiet;
 int recipe_load_file(struct recipe *r, const char *path, int depth);
 /* Evaluates the lines in order: variables are expanded from the environment,
  * env/unset statements change the environment at once. Returns -1 on error. */

@@ -76,6 +76,12 @@ namespace.
 .B \-p
 Print what the recipe does and exit.
 .TP
+.B \-q
+Say whether there is such a view, and exit; nothing is built or started.
+Status 0: a recipe of that name is there and reads. 1: there is none
+(nothing is written). 2: there is one and it does not read (what is wrong
+with it is written).
+.TP
 .B \-r
 Ask the session's server to look the view over now: a file server that
 came up after the view was built, or was started again after it died, gets
@@ -100,6 +106,11 @@ Report statements that were skipped.
 .SH RECIPES
 One statement a line; # starts a comment; 'single quotes' keep spaces;
 $NAME is taken from the environment.
+A statement takes its flags as one word, as Plan 9's bind does:
+.B "bind \-qb new old"
+, not
+.BR "bind \-q \-b new old" ,
+which is an error.
 .TP
 .BI "bind [\-abcq] " "new old"
 .I new

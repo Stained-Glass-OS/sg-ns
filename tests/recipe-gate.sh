@@ -79,6 +79,13 @@ echo "hide /adm-50" > "$T/adm/demo.d/50-c"; echo "hide /backup" > "$T/sys/demo.d
 is "hide /from-recipe hide /sys-10 hide /sys-20 hide /adm-50 " "$(SG_NS_PATH=$T/adm:$T/sys "$S" -p demo | tr '\n' ' ')" "drop-ins: the recipe, then NAME.d of the system, then of the administrator, in name order"
 echo "hide /adm-own" > "$T/adm/demo"
 is "hide /adm-own hide /sys-10 hide /sys-20 hide /adm-50 " "$(SG_NS_PATH=$T/adm:$T/sys "$S" -p demo | tr '\n' ' ')" "...and a recipe earlier in the path replaces the later one, drop-ins stay"
+# -q: is there such a view? Nothing is built; three answers.
+is "0" "$(SG_NS_PATH=$T/adm:$T/sys "$S" -q demo 2>&1; echo $?)" "-q: a view that is there: 0, nothing written"
+is "1" "$(SG_NS_PATH=$T/adm:$T/sys "$S" -q no-such-view 2>&1; echo $?)" "-q: no such view: 1, nothing written"
+mkdir -p "$T/q"; echo "no-such-statement x" > "$T/q/broken"
+out=$(SG_NS_PATH=$T/q "$S" -q broken 2>&1); is "2" "$?" "-q: a recipe that does not read: 2"
+[ -n "$out" ] && pass "...and what is wrong with it is written" || fail "-q said nothing about a broken recipe"
+is "125" "$(SG_NS_PATH=$T/q "$S" no-such-view true 2> /dev/null; echo $?)" "(a start of a view that is not there is still 125)"
 "$S" -p '..' > /dev/null 2>&1; is 125 $? "view name with dots only"
 printf '. loop\n' > "$T/loop"
 "$S" -p "$T/loop" > /dev/null 2>&1; is 125 $? "include loop ends"

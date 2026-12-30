@@ -13,3 +13,9 @@ bind -q /opt/wine-sg /opt/wine-sg
 # The session's file servers (DESIGN.md section 8), where there are any:
 # each is skipped when this session does not run it.
 mount -q 9p $XDG_RUNTIME_DIR/sg/srv/clipboard /run/sg/clipboard
+# Notifications (section 10): each program its own tree, by the kernel's word
+# on who calls (the bridge's callers mode). The look (section 11), read-only.
+# They are this LOGIN's ($SG_NS_SRV, set by the session as SG_NS_SOCKET is): two logins of
+# one person each have their own. Without it (no session) the lines are skipped.
+mount -q 9p $SG_NS_SRV/notify /run/sg/notify callers
+mount -q 9p $SG_NS_SRV/settings /run/sg/settings

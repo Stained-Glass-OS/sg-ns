@@ -1139,7 +1139,7 @@ each stable release the two `views` branches are rebased onto the new
 origin/main, bumped and rebuilt. `sg-ns` and `sg-views` exist only in the
 experimental suite and keep plain versions.
 
-## 10. Notifications as files (design; nothing built)
+## 10. Notifications as files
 
 `/run/sg/notify`, served by the session's notification server on
 `$XDG_RUNTIME_DIR/sg/srv/notify`, after the pattern of section 8. A Linux,
@@ -1233,19 +1233,132 @@ sg-notify-bridge also carries), images in the body, grouping, a listener.
 
 Programs of another account, the two that would have a reason included:
 a program run "as administrator" (it runs as the SYSTEM account and has no
-session socket) and the SYSTEM account's own services. Whether either may
-post to the signed-in user's notification centre is the owner's decision
-and has been asked (2026-12-29). **Until it is answered both are refused,
-in one place**: the server's one check of who the peer is (`peer_allowed`:
-the peer's uid is the server's, or the connection is refused, whatever
-else is true of it), which is also the only place a later "yes" would be
-written. Nothing else in the server looks at accounts.
+session socket) and the SYSTEM account's own services. Ruled by the owner
+(2026-12-29): an administrator program may post, post-only and marked; a
+SYSTEM service may not. Who the peer is, is decided in one place
+(`op_peer_allowed`); how it is built, and that it is switched off until
+its socket has a place, is under "As built" below.
 
 Accepted (2026-12-29) as far as programs of one user go, with the limit
 above stated: whose a notification is has the strength of an app ID a
 program declares for itself, not of a wall.
 
-## 11. The look as files (design; nothing built)
+### Where the session's file servers are posted
+
+`$SG_NS_SRV/NAME`: one socket a server, in a directory of the user's alone
+(mode 0700) that belongs to ONE LOGIN: the session makes it
+(`$XDG_RUNTIME_DIR/sg/srv-<login>`, named like the views server's socket)
+and says where it is in `SG_NS_SRV`, as it says `SG_NS_SOCKET`. Two logins
+of one person have one each; neither takes nor removes the other's
+(review 4). Outside a session there is none, and a recipe's `mount -q`
+line for it is skipped. (The clipboard server, which the session does not
+start yet, is still looked for at `$XDG_RUNTIME_DIR/sg/srv/clipboard`.) This is the
+session's convention, and the `/srv` of the plan9 view's shell may take it
+as such: a recipe names a server there
+(`mount -q 9p $SG_NS_SRV/NAME old`), and a program may post a
+server of its own there under a name of its own. Names in use by the
+session: `clipboard`, `notify`, `settings`. A socket there is reachable by
+this user's programs only, in a view or out of one; nothing there is for
+another account. What a server lets a peer do is the server's own check
+(section 8, rule 3): the place gives no right by itself.
+
+### As built
+
+`sg-notifyd SOCKET [ADMIN-SOCKET]` (`src/notifyd.c`, on the shared 9P core
+`src/p9s.h`) and the bridge's `callers` option (`src/9pfs.c`). Gates:
+`tests/notify-gate.sh` (clients on the socket), `tests/notify-view-gate.sh`
+(through the bridge in a view).
+
+- **Whose.** `op_peer_allowed` is the one place that looks at accounts and
+  says what a connection is: this user's bridge (its executable is the
+  installed `/usr/bin/sg-9pfs`, root's file) has no tree of its own and
+  may attach for a calling process (`caller=PID`); any other process of
+  this user is the program it is; everything else is refused, but for the
+  administrators' socket below. A program is its executable
+  (`linux:PATH`), or for Wine's loader the image Wine started
+  (`windows:...`, from the command line as Wine set it), read through a
+  descriptor held on the process. Not done yet: the login session, the
+  Wine prefix in the key, a Mac program's bundle, the name and icon looked
+  up from the key (the host gets the key).
+- **The bridge in callers mode** keeps no fid for a file. Every request is
+  done by walking the file's names from the CALLER's attach (the process
+  the kernel names with the request; thread numbers are turned into the
+  process's, and a number that came round again is told from the process
+  by its start time), and the kernel is told to keep no names or
+  attributes. So a name one program looked up a moment ago is not there
+  for the next (gated at one mount, one bridge; the mutant that gives all
+  callers the first one's attach fails 11 rows). `cache` and rename are
+  refused in this mode. 256 callers have an attach at a time; the least
+  recently used is let go.
+- **Other accounts (the owner's ruling, 2026-12-29).** A program run "as
+  administrator" may post to the signed-in user's notification centre:
+  post-only, never read or list, shown with a mark that it came from an
+  administrator program. The SYSTEM account's services may not. As built:
+  a second socket, connectable by others, on which `op_peer_allowed` lets
+  in only a process of the SYSTEM account that descends from the elevation
+  runner started for THIS user (`sg-elevated-run --uid UID`, not its
+  `--system` or `--as-uid` forms; the parents are the kernel's word). Such
+  a connection sees one file, `new`, write-only: no ID comes back, nothing
+  can be listed, read, changed or withdrawn, and the line to the host says
+  `admin=1`. The peer's uid is checked first, its descent second, and any
+  failure to read `/proc` refuses. Stated limit (accepted 2026-12-29): the
+  server cannot read another account's executable, so the runner is known
+  by its command line. Anything able to imitate it already runs as the
+  SYSTEM account, which on this system is administrator-equivalent; what
+  it gains is a notification marked as from an administrator program. The
+  elevation path and the broker are not changed for this.
+  **Off until its place is settled:** the session does not pass a second
+  socket, so no other account can connect at all. It is to live where an
+  elevated program's display already meets its person's session (the
+  per-user directory under the seat directory, whose users check by
+  `SO_PEERCRED` whose server they reached, because the path alone proves
+  nothing there); no new privileged code. Not built: the poster for an
+  elevated Windows program (with Wine's side of notifications).
+- **To and from the toast host:** lines on standard output and input (the
+  head of `src/notifyd.c`). The hook-up to the host that shows toasts
+  (wine-sg's, which today takes sg-notify-bridge's lines) is not built;
+  nor is the D-Bus side's move behind the server, nor the icon's way to
+  the host (it is taken and checked, and stays in the server).
+- **After review 4.** The bridge lets a caller's attach go when its process
+  is gone, holds at most 96, never gives one away while a request is using
+  it, and takes a process that did an exec for the program it is now. The
+  server keeps how a file was opened (a read-only open is not written
+  through), gives one program 8 waiting reads of its own, gives a client
+  2 s in all to take an answer, and writes to the host through a bounded
+  queue (256 KiB, the oldest lines go) without ever waiting for it; when
+  the host is gone the server ends, so that there is no file to post to
+  rather than posts into nothing. What the host sends back is escaped as
+  what it was sent (one encoding on the pipe). A program's drafts hold 512 KiB of icons
+  together, and making drafts counts for the rate as posting does.
+- **After review 5.** One owner (one program) has a share of the fids of
+  a connection (128), so a program that holds files open uses up its own
+  and the mount goes on for the others. There is no limit by executable
+  (every Windows program runs the same loader): a program with nothing
+  alive, nothing being put together and nobody holding a file of it is
+  forgotten when its place in the table is needed. Lines to the host are
+  queued and dropped whole; the rest of a line the host already has the
+  start of is never dropped (two lines would join into one).
+  **The name and icon shown** are the notification service's choice from
+  the poster's file name and the Start entries, the user's own included,
+  as for any notification sent over D-Bus (where a program names its own
+  entry): a file called like another program is shown as that program,
+  and the reserved-wording filter covers the go-between's own field only.
+  Nothing more is reachable this way than over D-Bus today. The mark of
+  an administrator program is therefore NOT something a name can carry:
+  it is for the toast host to draw from the server's flag, and until it
+  can, flagged lines are not shown.
+  **What a program of the same user can still do** (the stated limit: no
+  wall between one user's programs): fill the table of 256 programs by
+  keeping something alive under 256 names (then a program not yet seen is
+  refused until one of them has nothing alive); hold its own 64 notifications and 8 waiting reads; and, being the
+  same user, kill the servers.
+- Limits as designed, gated: title 256 bytes, UTF-8 only, 20 posts a
+  second per program and 100 per session, 64 alive per program, 16 being
+  put together, 8 actions, icon 256 KiB and a PNG. 256 programs are
+  remembered for the life of the server and not forgotten (an entry that
+  could be given to another program is a tree that could change hands).
+
+## 11. The look as files
 
 `/run/sg/settings`: what a program of any personality needs to follow the
 session's look. **Read-only**: no file in it can be written and there is
