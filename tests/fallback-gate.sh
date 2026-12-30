@@ -254,4 +254,30 @@ X
 else
     skip "no compiler or sources here (or root, who reads every process): the row for a peer that changes between the looks"
 fi
+# --- THE INVARIANT: a program of another account (an elevated program runs as one) is never put into a namespace
+# that this account made. Whatever it is handed (this session's socket, made reachable for the test), the
+# server does not take it: without -o the start fails, with -o the command runs where its caller already is.
+if [ -n "$SECOND" ]; then
+    start_server
+    mine=$("$S" windows sh -c 'readlink /proc/self/ns/user; readlink /proc/self/ns/mnt' | tr '\n' ' ')
+    chmod o+x "$T" "$T/run" "$T/run/sg-ns"; chmod o+rw "$SOCK"; chmod -R o+rX "$T/rec"
+    cat > "$T/other.sh" <<X
+export SG_NS_SOCKET=$SOCK SG_NS_PATH=$T/rec XDG_RUNTIME_DIR=/nonexistent HOME=/nonexistent
+echo "own \$(readlink /proc/self/ns/user) \$(readlink /proc/self/ns/mnt)"
+"$S" windows sh -c 'echo "plain \$(readlink /proc/self/ns/user) \$(readlink /proc/self/ns/mnt)"' 2> /dev/null; echo "plain-rc \$?"
+"$S" -o windows sh -c 'echo "orhere \$(readlink /proc/self/ns/user) \$(readlink /proc/self/ns/mnt) failed=\${SG_NS_FAILED:-}"' 2> /dev/null
+"$S" -o -u windows sh -c 'echo "join \$(readlink /proc/self/ns/user)"' 2> /dev/null
+X
+    chmod o+r "$T/other.sh"
+    # shellcheck disable=SC2086
+    $SECOND sh "$T/other.sh" > "$T/other.out" 2>&1
+    own=$(sed -n 's/^own //p' "$T/other.out")
+    case "$(sed -n 's/^plain //p' "$T/other.out") " in "$mine"*) fail "another account's program was put into this session's view" ;; *) pass "another account, handed this session's socket: its program is not put into this account's view (a plain start gives it a view of its own making or none: $(sed -n 's/^plain-rc //p' "$T/other.out"))" ;; esac
+    is "$own failed=windows" "$(sed -n 's/^orhere //p' "$T/other.out")" "...with -o its command runs in the namespaces its caller was in already, and is told the view failed"
+    case "$(sed -n 's/^join //p' "$T/other.out") " in "${mine%% *} "*) fail "another account's program joined this session's user namespace (-u)" ;; *) pass "...and -u does not bring it into this session's user namespace either" ;; esac
+    chmod o-rwx "$T" "$T/run" "$T/run/sg-ns" "$SOCK"
+    stop_server
+else
+    skip "no second uid to be had here: the rows for another account's program and this account's namespaces"
+fi
 finish

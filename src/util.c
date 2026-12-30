@@ -11,10 +11,32 @@
 
 int sgns_verbose;
 
+/* Where a message goes instead of standard error, and what a fatal error
+ * does instead of ending the process: set by the library (libsgns.c), whose
+ * caller is a program of its own and must get an error back. NULL: as the
+ * launcher does it. A fatal hook does not return. */
+void (*sgns_message_hook)(const char *msg);
+void (*sgns_fatal_hook)(void);
+
+static int hooked(const char *fmt, va_list ap)
+{
+    char msg[1024];
+
+    if (!sgns_message_hook)
+        return 0;
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    sgns_message_hook(msg);
+    return 1;
+}
+
 void die(const char *fmt, ...)
 {
     va_list ap;
 
+    va_start(ap, fmt);
+    if (hooked(fmt, ap) && sgns_fatal_hook)
+        sgns_fatal_hook();
+    va_end(ap);
     fputs("sg-ns: ", stderr);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
@@ -27,6 +49,12 @@ void warnx_(const char *fmt, ...)
 {
     va_list ap;
 
+    va_start(ap, fmt);
+    if (hooked(fmt, ap)) {
+        va_end(ap);
+        return;
+    }
+    va_end(ap);
     fputs("sg-ns: ", stderr);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);

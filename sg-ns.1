@@ -103,6 +103,14 @@ Exit 0 if views can be built here.
 .TP
 .B \-v
 Report statements that were skipped.
+.SH TERMINALS
+A command that is started through the session's server (from inside a
+view, or from a shell that has made a namespace of its own) gets a
+pseudo-terminal when standard input is a terminal: it has a controlling
+terminal, the window's size, and job control (Ctrl-Z stops it and the
+caller's shell has its prompt; fg continues it).
+.B SG_NS_TTY=0
+in the environment switches this off.
 .SH RECIPES
 One statement a line; # starts a comment; 'single quotes' keep spaces;
 $NAME is taken from the environment.

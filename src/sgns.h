@@ -56,6 +56,8 @@ struct plan {
 extern int sgns_verbose;
 
 /* util.c */
+extern void (*sgns_message_hook)(const char *msg);
+extern void (*sgns_fatal_hook)(void);
 void die(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
 void warnx_(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void *xmalloc(size_t n);

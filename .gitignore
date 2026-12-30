@@ -15,3 +15,5 @@ debian/sg-views-channel/
 sg-settingsd
 sg-notifyd
 debian/*.debhelper
+libsgns.a
+tests/libtest

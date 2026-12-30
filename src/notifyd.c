@@ -44,6 +44,10 @@
 #define TITLE_MAX 256
 #define BODY_MAX 16384
 #define ICON_MAX 262144
+#define APP_MAX 256 /* the application's ID: the program's own word for which Start entry it is shown under */
+#define TOAST_MAX 16384 /* the notification as toast XML, for a host that draws such */
+#define INPUT_NAME_MAX 64
+#define INPUT_VALUE_MAX 256
 #define ACTIONS_MAX 1024
 #define MAXACTIONS 8
 #define KEEP_CLOSED 60 /* seconds a closed one stays, so that its state can be read */
@@ -58,9 +62,10 @@ struct text {
 struct note {
     int used, closed; /* closed: when (monotonic seconds), 0 while shown */
     char id[9], name[64]; /* a draft has a name, a posted one an id */
-    struct text title, body, actions, icon;
+    struct text title, body, actions, icon, app, toast;
     char urgency[16], replaces[9], state[40];
-    char ev[512]; /* its own events; a reader keeps a cursor */
+    char iconpath[200]; /* the icon's bytes as a file of the server's own, for the host */
+    char ev[2048]; /* its own events; a reader keeps a cursor */
     size_t evlen;
 };
 
@@ -76,17 +81,35 @@ struct prog {
 
 /* local node numbers within one program's tree */
 enum { N_ROOT, N_NEW, N_CTL, N_EVENT, N_POST };
-enum { F_DIR, F_TITLE, F_BODY, F_URGENCY, F_ACTIONS, F_STATE, F_EVENT, F_ICON, F_REPLACES, F_COUNT };
+enum { F_DIR, F_TITLE, F_BODY, F_URGENCY, F_ACTIONS, F_STATE, F_EVENT, F_ICON, F_REPLACES, F_APP, F_TOAST, F_COUNT };
 #define NOTE_BASE 0x1000u
 #define DRAFT_BASE 0x2000u
-static const char *const fname[F_COUNT] = { "", "title", "body", "urgency", "actions", "state", "event", "icon", "replaces" };
+static const char *const fname[F_COUNT] = { "", "title", "body", "urgency", "actions", "state", "event", "icon", "replaces", "app", "toast" };
 
 struct handle { /* an open of new or ctl, or of an event file */
     char *buf;
     size_t len, cursor;
     char id[9];
     int err, text; /* text: an open for writing of a title, body... */
+    int ran;       /* ctl: its lines were run (by a read of it, or else when it is closed) */
 };
+
+static const char *icon_dir; /* where icons' bytes are put for the host; NULL: not handed on */
+
+static int write_whole(int fd, const char *p, size_t n)
+{
+    while (n) {
+        ssize_t w = write(fd, p, n);
+
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0)
+            return -1;
+        p += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
 
 static struct prog *progs[MAXPROG];
 static struct prog the_bridge = { .used = 1, .bridge = 1, .key = "(bridge)" };
@@ -245,6 +268,13 @@ static void sink(const char *what, const struct prog *p, const struct note *n, c
     if (!strcmp(what, "post")) {
         out_str("\t");
         put_escaped(n->actions.p ? n->actions.p : "", n->actions.len);
+        /* (three more fields, after the ones a host from before reads) */
+        out_str("\t");
+        put_escaped(n->app.p ? n->app.p : "", n->app.len);
+        out_str("\t");
+        put_escaped(n->toast.p ? n->toast.p : "", n->toast.len);
+        out_str("\t");
+        put_escaped(n->iconpath, strlen(n->iconpath));
     }
     line_[linelen++] = '\n';
     out_line();
@@ -253,7 +283,7 @@ static void sink(const char *what, const struct prog *p, const struct note *n, c
 
 static void event(struct prog *p, struct note *n, const char *what, const char *arg)
 {
-    char line[160];
+    char line[INPUT_NAME_MAX + INPUT_VALUE_MAX * 2 + 64];
     size_t len = (size_t)snprintf(line, sizeof(line), "%s %s\n", what, arg);
 
     if (n->evlen + len < sizeof(n->ev)) {
@@ -274,6 +304,10 @@ static void note_free(struct note *n)
     free(n->body.p);
     free(n->actions.p);
     free(n->icon.p);
+    free(n->app.p);
+    free(n->toast.p);
+    if (n->iconpath[0])
+        unlink(n->iconpath);
     memset(n, 0, sizeof(*n));
 }
 
@@ -374,6 +408,24 @@ static int post(struct prog *p, struct note *d, char *id_out)
     if (!n->urgency[0])
         strcpy(n->urgency, "normal");
     strcpy(n->state, "shown");
+    n->iconpath[0] = 0;
+    if (n->icon.len && icon_dir) {
+        /* The picture goes to the host as bytes the SERVER wrote, in a
+         * directory of its own: never a path of the poster's choosing. */
+        int fd;
+
+        static unsigned long icon_count; /* (IDs are a program's own: two programs may have the same) */
+
+        snprintf(n->iconpath, sizeof(n->iconpath), "%s/%s-%lu.png", icon_dir, n->id, ++icon_count);
+        fd = open(n->iconpath, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd < 0 || write_whole(fd, n->icon.p, n->icon.len) < 0) {
+            if (fd >= 0)
+                unlink(n->iconpath);
+            n->iconpath[0] = 0;
+        }
+        if (fd >= 0)
+            close(fd);
+    }
     if (id_out)
         strcpy(id_out, n->id);
     sink("post", p, n, NULL);
@@ -458,7 +510,7 @@ static struct note *draft_by_name(struct prog *p, const char *name)
     return NULL;
 }
 
-static int ctl(struct prog *p, char *line)
+static int ctl(struct prog *p, char *line, char *id_out)
 {
     char *arg = strchr(line, ' ');
     struct note *n;
@@ -469,7 +521,7 @@ static int ctl(struct prog *p, char *line)
     if (!strcmp(line, "commit")) {
         if (!(n = draft_by_name(p, arg)))
             return -ENOENT;
-        return post(p, n, NULL);
+        return post(p, n, id_out);
     }
     if (!strcmp(line, "drop")) {
         if (!(n = draft_by_name(p, arg)))
@@ -484,6 +536,23 @@ static int ctl(struct prog *p, char *line)
         return 0;
     }
     return -EINVAL;
+}
+
+/* Runs the lines written to an open of ctl, once; the ID of what a "commit" among them posted stays in the
+ * open for its reader. */
+static int ctl_run(struct prog *p, struct handle *h)
+{
+    char *save = NULL;
+    int rc = 0;
+
+    if (h->ran)
+        return h->err;
+    h->ran = 1;
+    if (!h->len)
+        return 0;
+    for (char *l = strtok_r(h->buf, "\n", &save); l && rc == 0; l = strtok_r(NULL, "\n", &save))
+        rc = ctl(p, l, h->id);
+    return h->err = rc;
 }
 
 /* ---- whose: the process, looked at by the server itself ---- */
@@ -747,7 +816,7 @@ static struct note *node_note(struct prog *p, uint64_t n, int *field, int *draft
     if (!nt->used || *field >= F_COUNT)
         return NULL;
     /* a draft has no state or event; a posted one shows no icon or replaces */
-    if (*draft ? (*field == F_STATE || *field == F_EVENT) : (*field == F_ICON || *field == F_REPLACES))
+    if (*draft ? (*field == F_STATE || *field == F_EVENT) : (*field == F_ICON || *field == F_REPLACES || *field == F_APP || *field == F_TOAST))
         return NULL;
     return nt;
 }
@@ -794,7 +863,8 @@ static int op_walk(void *o, uint64_t dir, const char *name, uint64_t *out)
 
 static struct text *field_text(struct note *nt, int field)
 {
-    return field == F_TITLE ? &nt->title : field == F_BODY ? &nt->body : field == F_ACTIONS ? &nt->actions : field == F_ICON ? &nt->icon : NULL;
+    return field == F_TITLE ? &nt->title : field == F_BODY ? &nt->body : field == F_ACTIONS ? &nt->actions : field == F_ICON ? &nt->icon :
+           field == F_APP ? &nt->app : field == F_TOAST ? &nt->toast : NULL;
 }
 
 static size_t field_read(struct note *nt, int field, char *small, const char **data)
@@ -837,7 +907,7 @@ static int op_stat(void *o, uint64_t n, struct p9s_stat *st)
     } else if (p->post_only) {
         return -ENOENT;
     } else if (n == N_CTL) {
-        st->mode = 0200;
+        st->mode = 0600;
         st->name = "ctl";
     } else if (n == N_EVENT) {
         st->mode = 0400;
@@ -902,7 +972,7 @@ static int op_open(void *o, uint64_t n, int write, int trunc, void **handle)
 
     *handle = NULL;
     if (n == N_NEW || n == N_CTL || n == N_EVENT || (nt && field == F_EVENT)) {
-        if (n == N_EVENT || nt ? write : !write && n == N_CTL)
+        if (n == N_EVENT || nt ? write : !write && n == N_CTL) /* (ctl: for writing, or for both) */
             return -EACCES;
 #ifndef SG_MUTANT_NOTIFY_ADMIN_READS
         if (p->post_only && !write)
@@ -955,6 +1025,27 @@ static long op_read(void *o, uint64_t n, void *handle, uint64_t off, uint32_t co
         h->cursor += len;
         return (long)len;
     }
+    if (n == N_CTL) {
+        /* The ID of what THIS open committed: asking for it runs the lines written so far (as a read of
+         * "new" posts). Two processes of one program share a tree and may commit at the same moment: each
+         * learns its own ID here, from its own open, and not by looking which directory is new. */
+#ifndef SG_MUTANT_NOTIFY_ADMIN_READS
+        if (p->post_only)
+            return -EACCES;
+#endif
+        if ((h->err = ctl_run(p, h)) < 0)
+            return h->err;
+#ifdef SG_MUTANT_NOTIFY_CTL_NO_ID
+        h->id[0] = 0;
+#endif
+        len = strlen(h->id);
+        if (!len || off > len)
+            return 0;
+        snprintf(small, sizeof(small), "%s\n", h->id);
+        len = strlen(small) - off < count ? strlen(small) - off : count;
+        memcpy(buf, small + off, len);
+        return (long)len;
+    }
     if (n == N_NEW) { /* the ID of what this open posted; asking for it posts */
 #ifndef SG_MUTANT_NOTIFY_ADMIN_READS
         if (p->post_only)
@@ -992,7 +1083,7 @@ static long op_write(void *o, uint64_t n, void *handle, uint64_t off, uint32_t c
     if (n == N_NEW || n == N_CTL) {
         char *nb;
 
-        if (h->id[0] || h->len + count > BODY_MAX + TITLE_MAX + 256)
+        if (h->id[0] || h->ran || h->len + count > BODY_MAX + TITLE_MAX + 256)
             return -EFBIG;
         if (!(nb = realloc(h->buf, h->len + count + 1)))
             return -ENOMEM;
@@ -1007,7 +1098,8 @@ static long op_write(void *o, uint64_t n, void *handle, uint64_t off, uint32_t c
     if ((t = field_text(nt, field))) {
         char *nb;
 
-        max = field == F_TITLE ? TITLE_MAX : field == F_BODY ? BODY_MAX : field == F_ICON ? ICON_MAX : ACTIONS_MAX;
+        max = field == F_TITLE ? TITLE_MAX : field == F_BODY ? BODY_MAX : field == F_ICON ? ICON_MAX : field == F_APP ? APP_MAX :
+              field == F_TOAST ? TOAST_MAX : ACTIONS_MAX;
         if (off > t->len || off + count > max)
             return -EFBIG;
         if (field == F_ICON) { /* one program's drafts hold so many icon bytes together */
@@ -1058,12 +1150,8 @@ static int op_close(void *o, uint64_t n, void *handle)
             rc = post_text(p, h->buf, h->len, h->id);
         else if (n == N_NEW && h->err)
             rc = h->err;
-        if (n == N_CTL && h->len) {
-            char *save = NULL;
-
-            for (char *l = strtok_r(h->buf, "\n", &save); l && rc == 0; l = strtok_r(NULL, "\n", &save))
-                rc = ctl(p, l);
-        }
+        if (n == N_CTL)
+            rc = ctl_run(p, h);
         free(h->buf);
         free(h);
         return rc;
@@ -1073,7 +1161,8 @@ static int op_close(void *o, uint64_t n, void *handle)
     if (h && nt && (t = field_text(nt, field))) {
         while (field != F_ICON && t->len && t->p[t->len - 1] == '\n')
             t->p[--t->len] = 0;
-        if ((field != F_ICON && !utf8_ok(t->p ? t->p : "", t->len)) || (field == F_ACTIONS && !actions_ok(t->p ? t->p : "", t->len))) {
+        if ((field != F_ICON && !utf8_ok(t->p ? t->p : "", t->len)) || (field == F_ACTIONS && !actions_ok(t->p ? t->p : "", t->len)) ||
+            (field == F_APP && t->p && strpbrk(t->p, "\n\t"))) { /* (an ID is one line) */
             t->len = 0;
             return -EILSEQ;
         }
@@ -1152,7 +1241,7 @@ static void tick(void)
         inlen += (size_t)got;
         in[inlen] = 0;
         while ((nl = memchr(in, '\n', inlen))) {
-            char *s = in, *what, *key, *id, *arg;
+            char *s = in, *what, *key, *id, *arg, *val;
             struct note *n;
 
             *nl = 0;
@@ -1163,12 +1252,32 @@ static void tick(void)
 #endif
             if (arg)
                 unescape(arg);
+            val = unescape_field(&s);
+            if (val)
+                unescape(val);
             for (int i = -1; i < MAXPROG && what && key && id && arg; i++) {
                 struct prog *p = i < 0 ? &admin_prog : progs[i];
 
                 if (p && !strcmp(p->key, key) && (n = note_by_id(p, id)) && !n->closed) {
-                    if (!strcmp(what, "action") && strlen(arg) < 64)
+                    if (!strcmp(what, "action") && strlen(arg) < 64) {
                         event(p, n, "action", arg);
+                    } else if (!strcmp(what, "input") && val && strlen(arg) <= INPUT_NAME_MAX && !strpbrk(arg, " \n\t")) {
+                        /* what the person typed or chose in the notification, for its poster alone:
+                         * "input NAME VALUE", the value cut to its limit and kept on one line */
+                        char both[INPUT_NAME_MAX + INPUT_VALUE_MAX * 2 + 8];
+                        size_t w = (size_t)snprintf(both, sizeof(both), "%s ", arg);
+
+                        for (size_t k = 0; val[k] && k < INPUT_VALUE_MAX && w + 3 < sizeof(both); k++) {
+                            if (val[k] == '\n' || val[k] == '\\') {
+                                both[w++] = '\\';
+                                both[w++] = val[k] == '\n' ? 'n' : '\\';
+                            } else if ((unsigned char)val[k] >= 0x20) {
+                                both[w++] = val[k];
+                            }
+                        }
+                        both[w] = 0;
+                        event(p, n, "input", both);
+                    }
                     else if (!strcmp(what, "closed") && (!strcmp(arg, "dismissed") || !strcmp(arg, "expired")))
                         note_close(p, n, arg, 0);
                 }
@@ -1201,6 +1310,17 @@ int main(int argc, char **argv)
         return 2;
     }
     fcntl(1, F_SETFL, fcntl(1, F_GETFL) | O_NONBLOCK);
+    {
+        static char dir[160];
+
+        /* icons' bytes for the host: a directory of the server's own beside its socket */
+        if ((size_t)snprintf(dir, sizeof(dir), "%s.icons", argv[1]) < sizeof(dir) && (mkdir(dir, 0700) == 0 || errno == EEXIST)) {
+            struct stat st;
+
+            if (lstat(dir, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077))
+                icon_dir = dir;
+        }
+    }
     if (argc == 3) {
         admin_socket = argv[2];
         p9s_second = admin_socket; /* connectable by others: who may is op_peer_allowed's */

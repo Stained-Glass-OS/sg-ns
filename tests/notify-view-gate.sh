@@ -17,7 +17,7 @@ SRC=${SG_NS_SRC:-$HERE/../src}
 [ -f "$SRC/notifyd.c" ] || { echo "SKIP: no sources"; exit 77; }
 PY=$(readlink -f "$(command -v python3)")
 mkdir "$T/m" "$T/srv"; chmod 700 "$T/srv"; cp "$PY" "$T/prog-b"; M=$T/m
-if [ -n "${SG_9PFS_MUTANT:-}" ]; then   # (SG_MUTANT_9PFS_ONE_CALLER, SG_MUTANT_9PFS_EXEC_SAME)
+if [ -n "${SG_9PFS_MUTANT:-}" ]; then   # (SG_MUTANT_9PFS_ONE_CALLER, SG_MUTANT_9PFS_EXEC_SAME, SG_MUTANT_9PFS_NODE_BY_NUMBER; the server's: SG_NOTIFY_MUTANT=SG_MUTANT_NOTIFY_CTL_NO_ID, =SG_MUTANT_P9S_WAKE_IN_READ)
     cc -std=c11 -O2 -D_GNU_SOURCE -DSGNS_VERSION='"gate"' "-D$SG_9PFS_MUTANT" -o "$T/sg-9pfs" "$SRC/9pfs.c" -lpthread 2> "$T/cc.err" || { cat "$T/cc.err"; fail "the mutant bridge builds"; finish; }
     BR=$T/sg-9pfs
 fi
@@ -83,6 +83,65 @@ is "ok" "$(g A-rmdir)" "rmdir ID withdraws one's own"
 is "closed withdrawn" "$(g A-state)" "...its state says so"
 grep -q "^post${TAB}linux:$PY${TAB}$ID${TAB}admin=0${TAB}normal${TAB}from A" "$T/sink" && grep -q "^post${TAB}linux:$T/prog-b${TAB}$BID${TAB}" "$T/sink" && pass "the host is told which program each came from: the executables the server found, not the bridge" || fail "sink: $(cat "$T/sink")"
 grep -q "^post${TAB}linux:$(readlink -f /bin/sh)${TAB}[0-9a-f]*${TAB}admin=0${TAB}normal${TAB}from the shell" "$T/sink" && pass "...and the shell's as the shell's" || fail "no line for the shell: $(cat "$T/sink")"
+# Drafts one after another in one mount, and each program reading what it posted itself. (The server gives a
+# draft that is gone its number to the next one made, and the same numbers in every program's tree: the bridge
+# once knew a file by that number, handed the first draft's node out for the second, and the second's files
+# were not found.)
+cat > "$T/draft.py" <<'PYEOF'
+import os, sys
+m, name = sys.argv[1], sys.argv[2]
+try:
+    before = set(os.listdir(m))
+    os.mkdir(m + '/post/' + name)
+    for f in ('title', 'body'):
+        open(m + '/post/' + name + '/' + f, 'w').write(f + ' of ' + name)
+    open(m + '/ctl', 'w').write('commit %s\n' % name)
+    i = (set(os.listdir(m)) - before).pop()
+    print(open(m + '/' + i + '/title').read())
+except OSError as e:
+    print('ERR %s' % e.strerror)
+PYEOF
+is "title of d1|title of d2|title of d3|title of e1|title of d4" "$(V sh -c "python3 $T/draft.py $M d1; python3 $T/draft.py $M d2; python3 $T/draft.py $M d3; env PYTHONHOME=/usr $T/prog-b $T/draft.py $M e1; python3 $T/draft.py $M d4" 2>&1 | tr '\n' '|' | sed 's/|$//')" "drafts one after another in one mount, by two programs: each is made, committed, and read back by its poster"
+# Two (here: eight) processes of ONE program commit at the same moment. They share a tree, so "which directory
+# is new" tells none of them which is its own; each reads its ID from the open it wrote "commit" to.
+cat > "$T/both.py" <<'PYEOF'
+import os, sys, time
+m, name, at = sys.argv[1], sys.argv[2], float(sys.argv[3])
+try:
+    os.mkdir(m + '/post/' + name)
+    open(m + '/post/' + name + '/title', 'w').write('title of ' + name)
+    fd = os.open(m + '/ctl', os.O_RDWR)
+    time.sleep(max(0, at - time.time()))
+    os.write(fd, ('commit %s\n' % name).encode())
+    i = os.pread(fd, 100, 0).decode().strip()
+    os.close(fd)
+    print(name, open(m + '/' + i + '/title').read() == 'title of ' + name and len(i) == 8)
+except OSError as e:
+    print(name, 'ERR %s' % e.strerror)
+PYEOF
+is "c1 True|c2 True|c3 True|c4 True|c5 True|c6 True|c7 True|c8 True" "$(V sh -c "at=\$(python3 -c 'import time; print(time.time() + 1.5)'); for i in 1 2 3 4 5 6 7 8; do python3 $T/both.py $M c\$i \$at & done; wait" 2>&1 | sort | tr '\n' '|' | sed 's/|$//')" "eight processes of one program commit at the same moment: each reads its own ID from the open it committed through"
+# A commit that is read for its ID and that closes the notification it replaces, while a thread of the same
+# program waits on "event" for exactly that: the reader of ctl gets its ID and the waiter its event. (The
+# server once answered the waiter from inside the answer to ctl's reader, twice, and ctl's reader never.)
+cat > "$T/repl.py" <<'PYEOF'
+import os, sys, threading, time
+m = sys.argv[1]; got = []
+def ev():
+    fd = os.open(m + '/event', os.O_RDONLY)
+    got.append(os.read(fd, 200).decode().strip())
+threading.Thread(target=ev, daemon=True).start(); time.sleep(0.4)
+def post(name, replaces=None):
+    os.mkdir(m + '/post/' + name)
+    open(m + '/post/' + name + '/title', 'w').write(name)
+    if replaces:
+        open(m + '/post/' + name + '/replaces', 'w').write(replaces)
+    fd = os.open(m + '/ctl', os.O_RDWR); os.write(fd, ('commit %s\n' % name).encode())
+    i = os.pread(fd, 100, 0).decode().strip(); os.close(fd)
+    return i
+a = post('r1'); b = post('r2', a); time.sleep(0.6)
+print(len(a) == 8 and len(b) == 8 and a != b, got == [a + ' closed replaced'])
+PYEOF
+is "True True" "$(V timeout 15 python3 "$T/repl.py" "$M" 2>&1 | tail -1)" "a commit read for its ID that replaces a notification a thread waits on: the ID comes back, and the waiter's event"
 # After an exec a process is another program: what it posts then is that program's, not the shell's that started it.
 V sh -c "printf 'before exec\n' > $M/new; exec python3 $T/a.py $M post 'after exec'" > "$T/exec.out" 2>&1
 grep -q "^post${TAB}linux:$PY${TAB}$(cat "$T/exec.out")${TAB}admin=0${TAB}normal${TAB}after exec" "$T/sink" && pass "a process that did an exec posts as the program it is now, not as the one it was" || fail "after exec: $(grep 'after exec' "$T/sink")"

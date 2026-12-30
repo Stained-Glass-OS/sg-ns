@@ -16,7 +16,10 @@ X
 cat > "$T/rec2" <<X
 mount tmpfs $T/m
 X
-before=$(cat /proc/self/mountinfo)
+# the mounts, less the X lock covers of a gate wrapper (netns-run.sh): when a lock they cover is removed
+# outside, the kernel takes the cover away in here too, whenever that happens
+mounts() { grep -v ' /tmp/\.X[0-9]*-lock ' /proc/self/mountinfo; }
+before=$(mounts)
 # (by their numbers, found by the tag only this run has: never by a pattern alone)
 kill_servers() { for _p in $(pgrep -f "fusehello /dev/fd/[0-9]* shared-$$"); do kill "$_p" 2> /dev/null; done; }
 servers() { pgrep -f "fusehello /dev/fd/[0-9]* shared-$$" | wc -l; }
@@ -142,7 +145,7 @@ is "1" "$(servers)" "session ended, a program still in the view: its file server
 touch "$T/x/stop"; wait
 is "shared-$$" "$(cat "$T/x/last" 2> /dev/null)" "...and still answered it"
 is "0" "$(gone)" "last program gone: the file server is gone"
-is "$before" "$(cat /proc/self/mountinfo)" "no mount is left in the session's namespace"
+is "$before" "$(mounts)" "no mount is left in the session's namespace"
 is "" "$(pgrep -f "$T" | tr '\n' ' ')" "no process of the session is left"
 [ ! -e "$T/sock/spawn" ] && pass "the socket is removed" || fail "socket left"
 finish

@@ -1139,6 +1139,66 @@ each stable release the two `views` branches are rebased onto the new
 origin/main, bumped and rebuilt. `sg-ns` and `sg-views` exist only in the
 experimental suite and keep plain versions.
 
+### The statements as a library
+
+A shell that has `bind` and `mount` of its own (hamsh, in the plan9 view)
+applies statements to ITSELF, which the launcher cannot do for it from
+outside. So that there is one meaning of the statements and not two, the
+launcher's own code (`recipe.c`, `view.c`) is also built as a static
+library, `libsgns.a`, behind three functions (`src/libsgns.h`):
+`sgns_own_userns`, `sgns_own_mountns`, and `sgns_apply(statement)`, which
+takes one recipe statement as text. Text, not C arguments: the text is
+the one grammar; flags as arguments would be a second one to keep in step.
+An error comes back as text; nothing ends the caller or writes to its
+streams (the launcher's fatal errors are turned into a return by a hook).
+Stated: no promised ABI (a program builds against the sg-ns of the same
+upload; `SGNS_LIB_VERSION`); a statement that fails is not undone, and
+what it had opened by then is not closed (a shell says the error and goes
+on; a long-lived program that expects many failures would want that
+tidied); each `sgns_apply` leaves the caller in a fresh copy of its mount
+namespace, as the launcher's own build does. GPL-2.0-or-later, which a
+shell under AGPL-3.0-or-later may link. Gated: `tests/lib-gate.sh`, each
+statement through the library and through `sg-ns -e`, compared.
+
+### The terminal of a command started through the server
+
+A command started through the session server is the server's child, in
+another session than its caller. A terminal belongs to one session, and
+another can take it only with privilege, so the caller's terminal cannot
+be handed over. When the caller's standard input is a terminal the client
+therefore makes a pseudo-terminal and relays (as ssh and tmux do): the
+far end goes to the command, the client puts its own terminal in raw mode
+and carries the bytes both ways, and passes on changes of the window's
+size. On the server's side a small process becomes the leader of a new
+session with that terminal and stays as the job's parent; the command
+runs in its child, in a process group of its own that has the terminal's
+foreground. (Were the command the session's leader it could not be
+stopped from the keyboard: a leader's group is an orphaned one, for which
+the stop signals are dropped.) Ctrl-C and Ctrl-Z are bytes at the caller's
+end and signals at the far end. When the job stops, its parent stops
+itself; the server sees that and tells the client, which restores its
+terminal and stops too, so the caller's shell has its prompt; continued,
+the client goes raw again and has the job continued. Streams that were
+sent elsewhere (`> file`) stay where they were sent; a standard input
+that is no terminal means no relay; `SG_NS_TTY=0` switches it off.
+Stated: the command sees a pseudo-terminal, not the caller's terminal
+device; a client killed outright (SIGKILL) leaves its terminal raw, as
+any such relay does. Gated: `tests/tty-gate.sh`, with a driver that plays
+the person at the keyboard.
+
+### An invariant: another account's program and this account's namespaces
+
+A view is a user namespace of the person's own making: inside it they
+decide what every path is. So a program of ANOTHER account (a program run
+"as administrator" runs as the SYSTEM account) must never be put into one:
+it would use its own rights on the person's choice of files. Both sides
+refuse: the session's server takes a start only from a peer of its own
+uid, and the launcher talks only to a server of its caller's uid; with
+`-o` such a program runs where its caller already is. Elevated programs
+therefore run outside views, on purpose. Gated (`tests/fallback-gate.sh`,
+the last rows: another account handed this session's socket); a build
+with both checks taken out fails those rows.
+
 ## 10. Notifications as files
 
 `/run/sg/notify`, served by the session's notification server on
@@ -1158,7 +1218,8 @@ What a program sees (its own, and nothing that tells it others exist):
     post/NAME/...    one being put together (mkdir), for what `new` cannot
                      say: title, body, icon (PNG), urgency, actions
                      ("KEY<TAB>label" a line), replaces (an ID of its own)
-    ctl              write: commit NAME | drop NAME | close ID
+    ctl              write: commit NAME | drop NAME | close ID; a read on the same
+                     open gives the ID of what its commit posted
     ID/              one directory per notification THIS PROGRAM posted:
         title body urgency actions   as posted; writing title or body changes it
         state                        shown | closed REASON
@@ -1319,6 +1380,57 @@ another account. What a server lets a peer do is the server's own check
   (wine-sg's, which today takes sg-notify-bridge's lines) is not built;
   nor is the D-Bus side's move behind the server, nor the icon's way to
   the host (it is taken and checked, and stays in the server).
+- **A notification with a toast of its own** (for programs that have
+  one: Windows programs through Wine). Two more files in a draft, both
+  optional and both the program's own word: `app`, the application's ID
+  (256 bytes, one line): under which Start entry it is shown, with the
+  strength of a `desktop-entry` hint over D-Bus and of an application ID
+  on Windows, no more. It is not who the program is (that stays the
+  server's finding, the key), it can never produce the mark of an
+  administrator program or a reserved name, and an ID that names no Start
+  entry is shown under the name the server established. `toast`, the
+  notification as toast XML (16 KiB, UTF-8): hostile input to whoever
+  draws it, and treated so there (no entities, unknown elements dropped,
+  no picture taken by a path the poster names). The one picture is the
+  draft's `icon`, bytes the POSTER's side read: the server writes them
+  to a file of its own (`<socket>.icons/`, the user's alone) and gives
+  the host that path. What the person types or chooses in a notification
+  comes back to its poster alone, as `input NAME VALUE` lines in the
+  notification's event file before the `action` line (name 64 bytes
+  without spaces, value cut to 256 bytes, one line). The line to the host
+  gains three fields at its end (APP, TOAST, ICON); a host that reads
+  eight still works.
+- **After review 6.**
+  - *The ID of what was committed.* `ctl` may be opened for reading and
+    writing: a read on the open that wrote `commit NAME` runs the lines
+    written so far and gives the new notification's ID (as a read of `new`
+    does). Processes of one program share a tree: two that commit at the
+    same moment each learn their own ID this way, where "the directory that
+    is new" would tell neither which is whose. (Wine's poster did look for
+    the new directory; one instance of a program could then withdraw, or
+    answer for, another instance's toast.)
+  - *"From the go-between only" is a same-user test.* sg-notify-bridge
+    takes an application ID, a toast and the `Input` signal's address from
+    a sender whose command line is sg-notify-files of the same user. Any
+    program of that user can be started so that it passes. It then gets
+    what a program gets through the files anyway: its own toast shown under
+    an ID of its choosing (cleaned as every toast is), and what the person
+    types into THAT toast; nothing of anyone else's. This is the strength
+    of everything in a view (section 4), and no later decision may rest on
+    that test as if it told programs of one user apart.
+  - *The host decodes picture bytes a program wrote.* The server checks the
+    eight bytes of the PNG signature and the size (256 KiB), nothing more;
+    the bytes then reach the toast host's decoder as a file the server
+    wrote. Wine's poster encodes anew what it posts, but a program that
+    writes the `icon` file itself hands over whatever it likes behind the
+    signature. That is what org.freedesktop.Notifications already allows
+    every program of the user (image-data, image-path), with the same
+    decoder at the end; the files add no new way in. Re-encoding in the
+    go-between, or checking the chunk structure in the server, would
+    narrow it and is not done.
+  - The picture's file is named by the notification's ID and a count (it
+    was named with part of an address of the server's memory). The files
+    stay behind if the server is killed; its directory is the user's alone.
 - **After review 4.** The bridge lets a caller's attach go when its process
   is gone, holds at most 96, never gives one away while a request is using
   it, and takes a process that did an exec for the program it is now. The

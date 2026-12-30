@@ -364,11 +364,19 @@ static int fuse_prepare(struct plan *p, struct op *op)
     op->fuse_fd = open("/dev/fuse", O_RDWR | O_CLOEXEC);
     if (op->fuse_fd < 0)
         return -1;
-    if (pipe2(go, O_CLOEXEC) < 0)
+    if (pipe2(go, O_CLOEXEC) < 0) {
+        close(op->fuse_fd);
+        op->fuse_fd = -1;
         return -1;
+    }
     pid = fork();
-    if (pid < 0)
+    if (pid < 0) {
+        close(go[0]);
+        close(go[1]);
+        close(op->fuse_fd);
+        op->fuse_fd = -1;
         return -1;
+    }
     if (pid == 0) {
         char c, fdname[32];
         int nul;
@@ -711,8 +719,23 @@ int view_build(struct plan *p, int joined)
             if (!op->optional || sgns_verbose)
                 warnx_("%s:%d: %s: %s%s", op->src->file, op->src->no, op->src->text,
                        strerror(errno), op->optional ? " (skipped)" : "");
-            if (!op->optional)
+            if (!op->optional) {
+                /* What was got ready for this statement and the ones after it is let go: the
+                 * descriptors closed here, and with them each file server that waits for its mount
+                 * ends (its read of the "go" pipe ends; it was made nobody's child, so nothing is
+                 * left to reap). A caller that goes on living (libsgns) keeps nothing of them. */
+                int keep = errno;
+
+                for (size_t j = i; j < p->n; j++) {
+                    if (p->ops[j].fuse_fd >= 0)
+                        close(p->ops[j].fuse_fd);
+                    if (p->ops[j].go_fd >= 0)
+                        close(p->ops[j].go_fd);
+                    p->ops[j].fuse_fd = p->ops[j].go_fd = -1;
+                }
+                errno = keep;
                 return -1;
+            }
         }
         if (op->fuse_fd >= 0)
             close(op->fuse_fd);

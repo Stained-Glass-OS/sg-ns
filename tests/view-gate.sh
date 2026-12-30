@@ -7,7 +7,10 @@ need_views
 
 mkdir "$T/a" "$T/b" "$T/m" "$T/up"
 echo A > "$T/a/fa"; echo B > "$T/b/fb"; echo secret > "$T/file"
-before=$(cat /proc/self/mountinfo)
+# the mounts, less the X lock covers of a gate wrapper (netns-run.sh): when a lock they cover is removed
+# outside, the kernel takes the cover away in here too, whenever that happens
+mounts() { grep -v ' /tmp/\.X[0-9]*-lock ' /proc/self/mountinfo; }
+before=$(mounts)
 
 is "fa" "$("$S" -e "bind $T/a $T/m" . ls "$T/m")" "bind: new appears at old"
 is "" "$(ls "$T/m")" "bind: not outside the view"
@@ -106,5 +109,5 @@ if [ "$(id -u)" != 0 ]; then
     [ -s /etc/passwd ] && pass "...and /etc outside is untouched" || fail "/etc changed outside"
 fi
 
-is "$before" "$(cat /proc/self/mountinfo)" "the caller's own mounts are unchanged"
+is "$before" "$(mounts)" "the caller's own mounts are unchanged"
 finish

@@ -1,3 +1,57 @@
+sg-ns (0.1.0-37) trixie-views; urgency=medium
+
+  * Tests: the two rows that compare the caller's mounts before and after
+    leave out the X lock covers of the host's gate wrapper; the kernel
+    takes such a cover away whenever the lock under it is removed outside,
+    and a package build once failed on that.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Fri, 01 Jan 2027 10:00:00 -0700
+
+sg-ns (0.1.0-36) trixie-views; urgency=medium
+
+  * A command started through the session's server has a terminal: the
+    client relays through a pseudo-terminal when its standard input is
+    one (controlling terminal, window size, Ctrl-C, Ctrl-Z and fg, a
+    full-screen program's raw mode, end of file). SG_NS_TTY=0: off.
+  * sg-notifyd: a draft may carry "app" (the program's own word for which
+    Start entry it is shown under) and "toast" (the notification as toast
+    XML, for a host that draws such); the picture goes to the host as a
+    file the server wrote; what the person typed into a notification
+    comes back to its poster as "input NAME VALUE" events.
+  * sg-9pfs, callers mode: a file is known by its name from the root, not
+    by the server's number for it. sg-notifyd gives a draft that is gone
+    its number to the next one made: the second draft made in a mount had
+    the first one's node and none of its files was found (so a program
+    could post with a draft once per mount).
+  * sg-notifyd: a read on the open of ctl that wrote "commit" gives the
+    new notification's ID (two processes of one program that commit at
+    the same moment each learn their own); the picture's file is named by
+    a count, not by part of an address.
+  * The file servers' core (p9s.h): a wake-up raised while a read is being
+    answered is made after the answer has gone. A read of ctl that
+    committed a replacement, with a reader waiting on "event", was never
+    answered (the waiter's answer was written over it).
+  * A "mount fuse" or "mount 9p" that fails after its file server was got
+    ready closes what was opened for it and lets the waiting server end
+    (a program using libsgns kept two descriptors and a process).
+    libsgns.h says that the library is not thread-safe and what a failed
+    statement leaves.
+  * sg-views-channel: the packages that only the experimental suite has
+    (sg-ns, sg-darling*, adder, hamsh) are pinned at 500, so a machine
+    that has one of them and not sg-views gets its newer versions by an
+    ordinary upgrade (at 90 the installed version won for good). Nothing
+    is installed that was not asked for; wine-sg and sg-session are still
+    lifted over stable by sg-views alone.
+  * libsgns.a and libsgns.h (in /usr/lib/sg-ns and /usr/include/sg-ns):
+    the recipe statements as a static library, for a program that applies
+    them to itself. The launcher's own code behind three functions; errors
+    come back as text. No promised ABI.
+  * Gate: a program of another account is never put into a namespace this
+    account made (the session's view or its user namespace), whatever it
+    is handed; with -o it runs where its caller already is.
+
+ -- Stained Glass OS <ke7oxh@gmail.com>  Fri, 01 Jan 2027 09:00:00 -0700
+
 sg-ns (0.1.0-35) trixie-views; urgency=medium
 
   * Notifications and the look as files in a view (DESIGN.md, sections 10

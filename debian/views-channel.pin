@@ -13,3 +13,15 @@ Explanation: which depends on the channel of its own version, can be upgraded).
 Package: sg-views-channel
 Pin: release n=trixie-views
 Pin-Priority: 500
+
+Explanation: Packages that are in the experimental suite ONLY (the stable suite has
+Explanation: none of these names), on a machine that has one of them: its newer
+Explanation: versions are taken by an ordinary upgrade. At 90 an installed version
+Explanation: (100) won for good, and a machine with sg-darling and without sg-views
+Explanation: never got a corrected one. A pin installs nothing: a machine that did
+Explanation: not ask for one of these gets none of them. wine-sg and sg-session are
+Explanation: NOT here: both suites have them, and only sg-views (its own file) puts
+Explanation: the experimental ones over the stable ones.
+Package: sg-ns sg-darling* adder hamsh
+Pin: release n=trixie-views
+Pin-Priority: 500

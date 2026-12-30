@@ -255,8 +255,37 @@ static char *p9s_str(const uint8_t **p, const uint8_t *end, char *buf, size_t si
     return buf;
 }
 
+/* A read is answered from the ONE message buffer (p9s_tx), and a read that waits is tried again by
+ * p9s_wake. A server's read may itself change something others wait for (sg-notifyd: a read of ctl
+ * commits, and the commit closes the notification it replaces, which a reader of "event" waits for).
+ * Waking from inside a read would write that reader's answer over the one being made, send it, and then
+ * send it once more under the wrong number in place of this read's answer: the reader of ctl waited for
+ * ever. So while a read is being answered a wake is only noted, and made when the answer has gone. */
+static int p9s_answering, p9s_wake_noted;
+static void p9s_wake(void);
+
+static int p9s_read1(struct p9s_conn *c, unsigned tag, struct p9s_fid *f, uint64_t off, uint32_t count);
+
 /* One Tread answered, or kept waiting. 1: answered (or failed), 0: waits. */
 static int p9s_read(struct p9s_conn *c, unsigned tag, struct p9s_fid *f, uint64_t off, uint32_t count)
+{
+    int outer = !p9s_answering, rc;
+
+#ifdef SG_MUTANT_P9S_WAKE_IN_READ
+    outer = 0;
+#endif
+    if (outer)
+        p9s_answering = 1;
+    rc = p9s_read1(c, tag, f, off, count);
+    if (outer) {
+        p9s_answering = 0;
+        if (p9s_wake_noted)
+            p9s_wake();
+    }
+    return rc;
+}
+
+static int p9s_read1(struct p9s_conn *c, unsigned tag, struct p9s_fid *f, uint64_t off, uint32_t count)
 {
     struct p9s_stat st;
     long n;
@@ -321,6 +350,11 @@ static int p9s_read(struct p9s_conn *c, unsigned tag, struct p9s_fid *f, uint64_
 /* Something changed: the reads that wait are tried again. */
 static void p9s_wake(void)
 {
+    if (p9s_answering) { /* (from inside a read's answer: after it, see p9s_read) */
+        p9s_wake_noted = 1;
+        return;
+    }
+    p9s_wake_noted = 0;
     for (int i = 0; i < P9S_MAXCONN; i++) {
         struct p9s_conn *c = &p9s_conns[i];
 

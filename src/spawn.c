@@ -38,6 +38,8 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
+#include <sys/ioctl.h>
+#include <termios.h>
 #include <sys/file.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -217,10 +219,74 @@ static uint32_t put_lines(struct buf *b, const struct recipe *r)
 
 #define RQ_REFRESH 0x20000u /* in mask ('V'): look over the view's file-server mounts now */
 #define RQ_MUST_JOIN 0x40000u /* in mask ('S'): -u, a view without mounts still joins the session's user namespace */
+#define RQ_TTY 0x80000u /* in mask ('S'): stream 0 is a terminal made for this command: take it as the controlling terminal */
 #define RQ_OR_HERE 0x10000u /* in mask: tell me ('F') when the command could not be started in the view */
 
 /* Returns -1, with nothing sent, when the caller has more open descriptors
  * than can be handed over (the command would lose some without a word). */
+/* ---- the terminal of a command started through the server ----
+ *
+ * The command is the server's child, in a session of its own: it cannot have
+ * the caller's terminal as its controlling terminal (a terminal belongs to
+ * one session, and another can take it only with privilege). So when the
+ * caller's standard input is a terminal the client makes a pseudo-terminal,
+ * gives its far end to the command (which takes it as controlling terminal:
+ * job control, /dev/tty, the window's size all work there), puts its own
+ * terminal in raw mode and carries the bytes both ways. Keys that mean a
+ * signal (Ctrl-C, Ctrl-Z) are bytes here and become signals at the far
+ * end, in the command's own foreground group. As ssh and tmux do.
+ * SG_NS_TTY=0 switches it off (the command then has no terminal, as before).
+ */
+static int relay_master = -1, relay_slave = -1;
+static struct termios relay_saved;
+static int relay_raw;
+
+static void relay_restore(void)
+{
+    if (relay_raw) {
+        tcsetattr(0, TCSADRAIN, &relay_saved);
+        relay_raw = 0;
+    }
+}
+
+static void relay_enter_raw(void)
+{
+    struct termios raw = relay_saved;
+
+    cfmakeraw(&raw);
+    if (tcsetattr(0, TCSADRAIN, &raw) == 0)
+        relay_raw = 1;
+}
+
+static void relay_size(void)
+{
+    struct winsize ws;
+
+    if (ioctl(0, TIOCGWINSZ, &ws) == 0)
+        ioctl(relay_master, TIOCSWINSZ, &ws);
+}
+
+static int relay_open(void)
+{
+    const char *off = getenv("SG_NS_TTY");
+    char name[64];
+
+    if ((off && !strcmp(off, "0")) || !isatty(0) || tcgetattr(0, &relay_saved) < 0)
+        return 0;
+    relay_master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (relay_master < 0 || grantpt(relay_master) < 0 || unlockpt(relay_master) < 0 ||
+        ptsname_r(relay_master, name, sizeof(name)) != 0 ||
+        (relay_slave = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC)) < 0) {
+        if (relay_master >= 0)
+            close(relay_master);
+        relay_master = relay_slave = -1;
+        return 0;
+    }
+    tcsetattr(relay_slave, TCSANOW, &relay_saved); /* the far end starts as the caller's terminal is */
+    relay_size();
+    return 1;
+}
+
 static int send_request(int s, uint32_t kind, const char *view, const struct recipe *base,
                         const struct recipe *extra, char **argv, uint32_t flags)
 {
@@ -228,6 +294,10 @@ static int send_request(int s, uint32_t kind, const char *view, const struct rec
     struct buf b = { NULL, 0 };
     int fds[3] = { 0, 1, 2 };
     int xfds[MAXEXTRA], nx = 0;
+
+    for (int i = 0; i < 3; i++)
+        if (relay_slave >= 0 && isatty(i))
+            fds[i] = relay_slave; /* (a stream that was sent elsewhere stays where it was sent) */
     char *cwd = getcwd(NULL, 0);
 
     memset(&rq, 0, sizeof(rq));
@@ -394,12 +464,18 @@ void server_spawn(int s, const char *view, const struct recipe *base, const stru
                   char **argv, int or_here)
 {
     sigset_t set, old;
-    int sfd;
+    int sfd, tty = relay_open(), done = 0, status = 0;
 
-    if (send_request(s, 'S', view, base, extra, argv, (or_here ? RQ_OR_HERE : 0) | (sgns_must_join ? RQ_MUST_JOIN : 0)) < 0) {
+    if (send_request(s, 'S', view, base, extra, argv, (or_here ? RQ_OR_HERE : 0) | (sgns_must_join ? RQ_MUST_JOIN : 0) | (tty ? RQ_TTY : 0)) < 0) {
         if (or_here)
             return;
         exit(125);
+    }
+    if (tty) {
+        close(relay_slave); /* the command's now; when it and its children are gone the near end says so */
+        relay_slave = -1;
+        atexit(relay_restore);
+        relay_enter_raw();
     }
     sigemptyset(&set);
     sigaddset(&set, SIGINT);
@@ -408,28 +484,59 @@ void server_spawn(int s, const char *view, const struct recipe *base, const stru
     sigaddset(&set, SIGQUIT);
     sigaddset(&set, SIGUSR1);
     sigaddset(&set, SIGUSR2);
+    if (tty)
+        sigaddset(&set, SIGWINCH);
     sigprocmask(SIG_BLOCK, &set, &old);
     signal(SIGPIPE, SIG_IGN);
     sfd = signalfd(-1, &set, SFD_CLOEXEC);
     if (sfd < 0)
         die("signalfd: %s", strerror(errno));
     for (;;) {
-        struct pollfd pf[2] = { { s, POLLIN, 0 }, { sfd, POLLIN, 0 } };
+        struct pollfd pf[4] = { { done ? -1 : s, POLLIN, 0 }, { sfd, POLLIN, 0 },
+                                { tty ? relay_master : -1, POLLIN, 0 }, { tty && !done ? 0 : -1, POLLIN, 0 } };
+        int n = poll(pf, 4, done ? 200 : -1);
 
-        if (poll(pf, 2, -1) < 0) {
+        if (n < 0) {
             if (errno == EINTR)
                 continue;
             die("poll: %s", strerror(errno));
         }
+        if (done && (n == 0 || !tty))
+            break; /* the command is gone and nothing more comes from its terminal */
         if (pf[1].revents & POLLIN) {
             struct signalfd_siginfo si;
 
             if (read(sfd, &si, sizeof(si)) == (ssize_t)sizeof(si)) {
                 unsigned char m[2] = { 'S', (unsigned char)si.ssi_signo };
 
-                if (write_all(s, m, 2) < 0)
+                if (si.ssi_signo == SIGWINCH)
+                    relay_size(); /* the window changed: the far end is told, and tells the command */
+                else if (!done && write_all(s, m, 2) < 0)
                     exit(125);
             }
+        }
+        if (pf[2].revents & (POLLIN | POLLHUP | POLLERR)) { /* what the command writes */
+            char buf[4096];
+            ssize_t got = read(relay_master, buf, sizeof(buf));
+
+            if (got > 0) {
+                (void)write_all(1, buf, (size_t)got);
+            } else if (got == 0 || (errno != EINTR && errno != EAGAIN)) {
+                close(relay_master); /* everything that had the terminal is gone */
+                relay_master = -1;
+                tty = 0;
+                if (done)
+                    break;
+            }
+        }
+        if (pf[3].revents & (POLLIN | POLLHUP | POLLERR)) { /* what is typed */
+            char buf[1024];
+            ssize_t got = read(0, buf, sizeof(buf));
+
+            if (got > 0 && relay_master >= 0)
+                (void)write_all(relay_master, buf, (size_t)got);
+            else if (got <= 0 && errno != EINTR)
+                pf[3].fd = -1;
         }
         if (pf[0].revents & (POLLIN | POLLHUP | POLLERR)) {
             char t;
@@ -437,19 +544,44 @@ void server_spawn(int s, const char *view, const struct recipe *base, const stru
 
             if (read_all(s, &t, 1) == 0 && t == 'F' && or_here) {
                 /* nothing was started: the caller runs it where it is */
+                relay_restore();
+                if (relay_master >= 0)
+                    close(relay_master);
+                relay_master = -1;
                 close(sfd);
                 close(s);
                 signal(SIGPIPE, SIG_DFL);
                 sigprocmask(SIG_SETMASK, &old, NULL);
                 return;
             }
-            if (t != 'X' || read_all(s, &st, sizeof(st)) < 0)
+            if (t == 'Z') {
+                /* The command stopped (Ctrl-Z at its terminal): so does this
+                 * client, with its own terminal as it was, and the caller's
+                 * shell has its prompt. Continued, both go on. */
+                unsigned char m[2] = { 'S', SIGCONT };
+
+                relay_restore();
+                raise(SIGSTOP);
+                relay_enter_raw();
+                relay_size();
+                if (write_all(s, m, 2) < 0)
+                    exit(125);
+                continue;
+            }
+            if (t != 'X' || read_all(s, &st, sizeof(st)) < 0) {
+                relay_restore();
                 die("the session server went away");
-            if (WIFEXITED(st))
-                exit(WEXITSTATUS(st));
-            exit(128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0));
+            }
+            status = st;
+            done = 1;
+            if (!tty)
+                break;
         }
     }
+    relay_restore();
+    if (WIFEXITED(status))
+        exit(WEXITSTATUS(status));
+    exit(128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0));
 }
 
 /* ---- server ---- */
@@ -602,6 +734,77 @@ static void say_not_started(void)
         (void)!write(not_started_fd, "f", 1);
 }
 
+/* A command with a terminal made for it (the client's relay). This process
+ * becomes the leader of a new session whose controlling terminal that is,
+ * and stays as the job's parent; the command runs in a child, in a process
+ * group of its own that has the terminal's foreground. (A session leader's
+ * own group cannot be stopped from the keyboard: it is an orphaned group, and
+ * the stop signals are dropped for those. So the command must not be the
+ * leader, exactly as a program is not its shell.) When the job stops, this
+ * process stops itself, which is what the server sees and tells the client;
+ * continued, it gives the job the terminal again and continues it. Signals
+ * the client sends on are passed to the job. Returns only in the child. */
+static pid_t tty_job_pid;
+
+static void tty_job_signal(int sig)
+{
+    if (tty_job_pid > 0)
+        kill(-tty_job_pid, sig);
+}
+
+static void tty_job(int tty, int started_fd)
+{
+    static const int pass[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2 };
+    int st;
+
+    setsid();
+    ioctl(tty, TIOCSCTTY, 0);
+    tty_job_pid = fork();
+    if (tty_job_pid < 0)
+        _exit(125);
+    if (tty_job_pid == 0) {
+        setpgid(0, 0);
+        signal(SIGTTOU, SIG_IGN);
+        tcsetpgrp(tty, getpgrp());
+        /* A program at a terminal starts with the keyboard's signals as they
+         * are by default, whatever the server was started with (a server
+         * started by something that ignores them would hand that on, and
+         * Ctrl-Z or Ctrl-C would do nothing). */
+        signal(SIGTTOU, SIG_DFL);
+        signal(SIGTTIN, SIG_DFL);
+        signal(SIGTSTP, SIG_DFL);
+        signal(SIGINT, SIG_DFL);
+        signal(SIGQUIT, SIG_DFL);
+        signal(SIGHUP, SIG_DFL);
+        return;
+    }
+    setpgid(tty_job_pid, tty_job_pid); /* (both sides set it: whoever runs first) */
+    close(started_fd);
+    signal(SIGTTOU, SIG_IGN);
+    for (size_t i = 0; i < sizeof(pass) / sizeof(pass[0]); i++)
+        signal(pass[i], tty_job_signal);
+    for (;;) {
+        pid_t w = waitpid(tty_job_pid, &st, WUNTRACED);
+
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w < 0)
+            _exit(125);
+        if (WIFSTOPPED(st)) {
+            raise(SIGSTOP); /* seen by the server; the client stops too */
+            tcsetpgrp(tty, tty_job_pid);
+            kill(-tty_job_pid, SIGCONT);
+            continue;
+        }
+        if (WIFSIGNALED(st)) {
+            signal(WTERMSIG(st), SIG_DFL);
+            raise(WTERMSIG(st));
+            _exit(128 + WTERMSIG(st));
+        }
+        _exit(WEXITSTATUS(st));
+    }
+}
+
 static void serve_spawn(int s, struct incoming *in)
 {
     pid_t pid;
@@ -626,6 +829,10 @@ static void serve_spawn(int s, struct incoming *in)
     if (pid == 0) {
         int in_base = 0, srv;
 
+#ifndef SG_MUTANT_TTY_NOT_TAKEN
+        if (in->rq.mask & RQ_TTY)
+            tty_job(in->fds[0], started[1]); /* (returns in the process that will be the command) */
+#endif
         /* Says 'f' when this process ends before the view is had and the
          * command about to be executed; closes without a word on exec. */
         close(started[0]);
@@ -660,14 +867,32 @@ static void serve_spawn(int s, struct incoming *in)
     }
     for (;;) {
         struct pollfd pf[2] = { { pidfd, POLLIN, 0 }, { s, POLLIN, 0 } };
+        int ttyjob = !!(in->rq.mask & RQ_TTY);
 
-        if (poll(pf, 2, -1) < 0) {
+        if (poll(pf, 2, ttyjob ? 150 : -1) < 0) {
             if (errno == EINTR)
                 continue;
             break;
         }
         if (pf[0].revents & POLLIN)
             break;
+        if (ttyjob) {
+            /* stopped at its terminal (Ctrl-Z)? The client is told once, and stops too. */
+            static int told;
+            siginfo_t si;
+
+            si.si_pid = 0;
+            if (waitid(P_PID, (id_t)pid, &si, WSTOPPED | WCONTINUED | WNOHANG | WNOWAIT) == 0 && si.si_pid == pid) {
+                if (si.si_code == CLD_STOPPED && !told) {
+                    told = 1;
+                    (void)waitid(P_PID, (id_t)pid, &si, WSTOPPED | WNOHANG); /* (taken: not reported again) */
+                    (void)write_all(s, "Z", 1);
+                } else if (si.si_code == CLD_CONTINUED) {
+                    told = 0;
+                    (void)waitid(P_PID, (id_t)pid, &si, WCONTINUED | WNOHANG);
+                }
+            }
+        }
         if (pf[1].revents & (POLLIN | POLLHUP | POLLERR)) {
             unsigned char m[2];
 
@@ -676,7 +901,9 @@ static void serve_spawn(int s, struct incoming *in)
                 kill(pid, SIGTERM);
                 break;
             }
-            if (m[0] == 'S' && m[1] > 0 && m[1] < 65)
+            if (m[0] == 'S' && m[1] == SIGCONT && ttyjob)
+                kill(pid, SIGCONT); /* the job's parent, which continues the job */
+            else if (m[0] == 'S' && m[1] > 0 && m[1] < 65)
                 kill(pid, m[1]);
         }
     }

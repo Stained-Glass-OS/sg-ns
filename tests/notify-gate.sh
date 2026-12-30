@@ -142,11 +142,35 @@ while time.time() < end and b'the last one' not in data:
         time.sleep(0.05); continue
     data += d
 lines = data.split(b'\n')[:-1]
-bad = [l[:60] for l in lines if not l.startswith(b'post\t') or l.count(b'\t') != 7 or len(l) > 16200]
+bad = [l[:60] for l in lines if not l.startswith(b'post\t') or l.count(b'\t') != 10 or len(l) > 16200]
 print('lines %d bad %d last %s' % (len(lines), len(bad), b'the last one' in data), bad[:2])
 " "$T/sink2" > "$T/slow.out" 2>&1
 case "$(cat "$T/slow.out")" in "lines "*" bad 0 last True []") pass "...and when it reads again every line it gets is one whole line; the newest arrived ($(cut -d' ' -f1-2 "$T/slow.out") of 39 sent)" ;; *) fail "lines at a slow host: $(cut -c1-200 "$T/slow.out")" ;; esac
 kill $SRV2 2> /dev/null; exec 8>&-
+# --- a notification with its own application ID, its toast and a picture (what a program with a toast of its own posts)
+is "ok ok ok ok ok ok ok" "$(A mkdir post/t write post/t/title 'Mail' write post/t/body 'from Ann' write post/t/app 'Gate.Mail.App' write post/t/toast '<toast><visual><binding template="ToastGeneric"><text>Mail</text><text>from Ann</text></binding></visual></toast>' write post/t/icon '\x89PNG\r\n\x1a\n-not-really-a-picture-' write ctl 'commit t' | tr '\n' ' ' | sed 's/ $//')" "a draft takes app, toast and icon, and is committed"
+L=$(grep "${TAB}Mail${TAB}from Ann${TAB}" "$T/sink" | tail -1)
+is "Gate.Mail.App" "$(echo "$L" | cut -f9)" "the host is told the application ID the program gave (its own word for which Start entry)"
+case "$(echo "$L" | cut -f10)" in '<toast><visual>'*'</toast>') pass "...and the toast as it was given" ;; *) fail "toast field: $(echo "$L" | cut -f10 | cut -c1-80)" ;; esac
+IC=$(echo "$L" | cut -f11)
+case "$IC" in "$T/srv/notify.icons/"*.png) [ "$(head -c 4 "$IC" | tail -c 3)" = PNG ] && [ "$(stat -c %a "$IC")" = 600 ] && pass "...and the picture as a file the SERVER wrote (its own directory, the user's alone), never a path of the poster's" || fail "icon file: $(ls -l "$IC" 2>&1)" ;; *) fail "icon path: '$IC'" ;; esac
+is "700" "$(stat -c %a "$T/srv/notify.icons")" "the pictures' directory is the user's alone"
+TID=$(echo "$L" | cut -f3)
+case "$(A cat "$TID/app")$(A cat "$TID/toast")" in ERR*ERR*) pass "app and toast are not read back from a posted notification (title and body are)" ;; *) fail "app or toast read back" ;; esac
+is "" "$(grep "${TAB}Build finished${TAB}" "$T/sink" | head -1 | cut -f9-11 | tr -d '\t')" "a notification without them: the three fields are empty"
+case "$(A mkdir post/u1 write post/u1/app 'two
+lines' | last)" in ERR*) pass "an application ID is one line: a newline in it is refused" ;; *) fail "an app with a newline was taken" ;; esac
+case "$(A mkdir post/u2 write post/u2/app "$(python3 -c "print('a' * 300)")" | last)" in ERR*) pass "...and 256 bytes at most" ;; *) fail "a long app was taken" ;; esac
+case "$(A mkdir post/u3 write post/u3/toast "$(python3 -c "print('<toast>' + 'x' * 17000 + '</toast>')")" | last)" in ERR*) pass "a toast over 16 KiB is refused" ;; *) fail "a long toast was taken" ;; esac
+case "$(A mkdir post/u4 write post/u4/toast '<toast>\xff\xfe</toast>' | last)" in ERR*) pass "a toast that is not UTF-8 is refused" ;; *) fail "a toast that is not UTF-8 was taken" ;; esac
+A write ctl 'drop u1' write ctl 'drop u2' write ctl 'drop u3' write ctl 'drop u4' > /dev/null
+# --- what the person typed into the notification comes back to its poster, and to nobody else
+is "input reply see you at five|action send" "$(A wait "$TID/event" after "printf 'input\tlinux:$PY\t$TID\treply\tsee you at five\naction\tlinux:$PY\t$TID\tsend\n' > $T/host; sleep 1.5" 5)" "input values: 'input NAME VALUE' lines before the action, in the poster's event file"
+is "ERR timed out" "$(B wait event after "printf 'input\tlinux:$PY\t$TID\treply\tnot for B\n' > $T/host" 2)" "...another program hears nothing of them"
+long=$(python3 -c "print('v' * 400)")
+r=$(A wait "$TID/event" after "printf 'input\tlinux:$PY\t$TID\tlong\t$long\n' > $T/host; sleep 1.5" 5)
+[ "${#r}" = $((11 + 256)) ] && pass "...a value is cut to 256 bytes" || fail "long input value: ${#r} characters"
+case "$(A wait "$TID/event" after "printf 'input\tlinux:$PY\t$TID\tbad name\tx\naction\tlinux:$PY\t$TID\tok\n' > $T/host; sleep 1.5" 5)" in "action ok") pass "...a name with a space in it is not passed on" ;; *) fail "a bad input name was passed on" ;; esac
 # --- limits
 case "$(A post "$(python3 -c "print('x' * 300)")")" in ERR*) pass "a title over 256 bytes is refused" ;; *) fail "long title taken" ;; esac
 case "$(A post 'bad \xff\xfe text\n')" in ERR*) pass "text that is not UTF-8 is refused" ;; *) fail "not UTF-8 taken" ;; esac

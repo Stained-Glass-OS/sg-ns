@@ -733,6 +733,32 @@ static int do_wstat(struct call *c, uint32_t fid, const struct wstat *w)
 
 static const struct wstat keep = { 0xffffffffu, 0xffffffffu, 0xffffffffu, ~(uint64_t)0, NULL };
 
+/* Callers mode: a node is a NAME from the root, walked anew in each caller's
+ * own tree; so it is found by that name, not by the server's number for the
+ * file. A server gives the number of a file that is gone to the next one
+ * made (sg-notifyd: the next draft has the last one's), and the same number
+ * to different files in different callers' trees: found by number, the node
+ * of "post/a" was handed out for "post/b", and everything in the new
+ * directory was looked for under the old name and not found. */
+static char *child_path(const struct node *parent, const char *name)
+{
+    size_t len = (parent->path ? strlen(parent->path) : 0) + strlen(name) + 2;
+    char *path = xalloc(len);
+
+    snprintf(path, len, "%s%s%s", parent->path && *parent->path ? parent->path : "",
+             parent->path && *parent->path ? "/" : "", name);
+    return path;
+}
+
+static uint64_t path_key(const char *path)
+{
+    uint64_t h = 1469598103934665603ull;
+
+    for (; *path; path++)
+        h = (h ^ (unsigned char)*path) * 1099511628211ull;
+    return h;
+}
+
 /* Finds or makes the node for "name" in parent, counted once more. */
 static int lookup(struct call *c, struct node *parent, const char *name, struct node **out,
                   struct p9stat *st)
@@ -740,6 +766,8 @@ static int lookup(struct call *c, struct node *parent, const char *name, struct 
     uint32_t fid, base;
     struct node *n;
     int rc, temp;
+    char *path = NULL;
+    uint64_t key;
 
     if ((temp = base_fid(c, parent, &base)) < 0)
         return temp;
@@ -755,32 +783,37 @@ static int lookup(struct call *c, struct node *parent, const char *name, struct 
         do_clunk(c, fid);
         return rc;
     }
+#ifdef SG_MUTANT_9PFS_NODE_BY_NUMBER
+    key = st->qpath;
+#else
+    if (opt_callers)
+        path = child_path(parent, name);
+    key = path ? path_key(path) : st->qpath;
+#endif
     pthread_mutex_lock(&tlk);
-    for (n = buckets[st->qpath % NBUCKET]; n; n = n->next)
-        if (n->qpath == st->qpath)
+    for (n = buckets[key % NBUCKET]; n; n = n->next)
+        if (n->qpath == key && (!path || (n->path && !strcmp(n->path, path) && n->dir == !!(st->mode & DMDIR))))
             break;
     if (n) {
         n->nlookup++;
     } else {
         n = xalloc(sizeof(*n));
-        n->qpath = st->qpath;
+        n->qpath = key; /* (callers mode: the name's key, see child_path) */
         n->fid = opt_callers ? NOFID : fid; /* callers mode: a node keeps no fid, it is walked to each time */
         if (opt_callers) {
-            size_t len = (parent->path ? strlen(parent->path) : 0) + strlen(name) + 2;
-
-            n->path = xalloc(len);
-            snprintf(n->path, len, "%s%s%s", parent->path && *parent->path ? parent->path : "",
-                     parent->path && *parent->path ? "/" : "", name);
+            n->path = path ? path : child_path(parent, name);
+            path = NULL;
         } else {
             fid = NOFID;
         }
         n->dir = !!(st->mode & DMDIR);
         n->nlookup = 1;
         n->hashed = 1;
-        n->next = buckets[st->qpath % NBUCKET];
-        buckets[st->qpath % NBUCKET] = n;
+        n->next = buckets[key % NBUCKET];
+        buckets[key % NBUCKET] = n;
     }
     pthread_mutex_unlock(&tlk);
+    free(path);
     if (fid != NOFID)
         do_clunk(c, fid);
     *out = n;
@@ -1041,16 +1074,20 @@ static int remove_name(struct call *c, struct node *parent, const char *name)
         /* The file is gone; a server may give its number to the next file
          * made. That one must not be taken for this one. */
         struct node **pp;
+        char *path = opt_callers ? child_path(parent, name) : NULL;
 
+        if (path)
+            qpath = path_key(path);
         pthread_mutex_lock(&tlk);
         for (pp = &buckets[qpath % NBUCKET]; *pp; pp = &(*pp)->next) {
-            if ((*pp)->qpath == qpath) {
+            if ((*pp)->qpath == qpath && (!path || ((*pp)->path && !strcmp((*pp)->path, path)))) {
                 (*pp)->hashed = 0;
                 *pp = (*pp)->next;
                 break;
             }
         }
         pthread_mutex_unlock(&tlk);
+        free(path);
     }
     return rc;
 }
