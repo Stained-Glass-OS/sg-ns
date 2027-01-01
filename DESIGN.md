@@ -1513,3 +1513,58 @@ to follow the look. Each later addition is a decision of its own (rule 10).
 - the clipboard's real ends (Wine's clipboard thread, the compositor);
 - server-side paths for a client of the server's own uid (section 7);
 - AppArmor profile where user namespaces are restricted.
+
+## 13. Direction (David, 2027-01-01)
+
+Decided in conversation with David; nothing here is built yet. Work starts after the current
+security release of the stable suite.
+
+**First job of views: Windows programs do not see the Linux system.**
+
+- Ordinary Windows programs have no Z: and no other view of the Linux tree. Their view is a
+  read-only runtime (what Wine needs: libraries, display, sound, GPU), C:, and the person's own
+  folders.
+- The person's folders (Desktop, Documents, Downloads, Pictures, Music, Videos) are each their own
+  mount, the same folder in the Linux home and in the Windows profile: one copy, owned by the person,
+  no syncing. Any of them may later come from elsewhere (a sync client, a share, a removable disk).
+  Hidden Linux settings (`.ssh`, `.config`, keyrings, browser profiles) are never in the Windows view.
+- C: lives in one fixed system place, never inside a home. Each person's Linux programs see only
+  their own profile there; services see what their rights allow.
+- File Explorer, the trusted shell, shows "Linux files" (Z:) with the person's own rights, no prompt.
+  An elevated File Explorer sees the whole system, as administrators do on Windows. Elevation is not
+  the way to one's own files: elevated programs act as SYSTEM, and what they made would not be the
+  person's.
+- A Linux file reaches an ordinary program only when the person chooses it: "Browse Linux files" in
+  the open/save dialog opens a picker outside the program, and drag from File Explorer; only the chosen
+  files are bound into that program's view. (The dialog runs inside the program, so it cannot itself
+  see Z:.)
+- `\\linux\` may be offered as a deliberate path for the rare need, in the manner of Windows' `\\wsl$`.
+- Isolation between a person's ordinary programs is as on Windows (none by default; they share).
+  A sandbox is opt-in: "Run in sandbox" gives a program its own private C: layer and its own server,
+  discarded after. Browser sandboxes may use the same mechanism.
+
+**The tree of views.** The machine starts with the whole view; root's text console has all of it;
+a person's sign-in gets what that person may see; each environment (Windows desktop, Linux desktop,
+a sandbox) is narrowed from that. Nothing is ever wider further down.
+
+**The engine.**
+
+- sg-ns/libsgns builds views from recipe files. It is applied at sign-in (the login step or
+  sg-session), for text and graphical sign-ins alike, not by each program for itself, and the same
+  library serves the picker, the sandbox and hamsh.
+- The permission kernel module makes views hold: the personality tag keeps a Windows-personality
+  process from reaching outside its view, including through processes of the same account that
+  are outside it. The module enforces; views decide what is seen.
+- For the Windows view views fail closed: no view, no program (no fallback design).
+- The machine's wineserver resolves a client's paths in that client's view (see section 7,
+  "server-side paths").
+
+**hamsh.** A Terminal profile beside cmd and PowerShell, on the same library and recipes: build a
+view and start a program in it. It can only narrow or rearrange what its user can already reach; the
+module refuses the rest, so it is never the security boundary. Started as a Windows program it is
+inside the Windows view; Linux-side view building goes through the broker, as `wsl.exe` does on
+Windows. Sign-in and recovery never depend on it (a plain shell stays root's fallback). Saved sandbox
+recipes are settings files that hamsh may write and the broker reads, not scripts run at launch.
+
+**Order.** 1. the Windows view without the Linux system, personal folders shared; 2. C: in its fixed
+place, Linux pickers to the shared folders; 3. the opt-in sandbox. Each on the experimental suite.
